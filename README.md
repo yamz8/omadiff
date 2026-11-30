@@ -23,7 +23,9 @@ Omadiff follows the desktop's theme, text size, and language, including right to
 | 1 | Choose the first file |
 | 2 | Choose the second file |
 | Space | Choose a file, switch picture, or the next difference |
-| B | Show both pictures, or one |
+| B | Next diff view |
+| ? then Up, Down, Return | Choose a diff view |
+| Left / Right | Move the wipe |
 | N | Next difference |
 | P | Previous difference |
 | Down | Move down a line |

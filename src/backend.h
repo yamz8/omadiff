@@ -102,6 +102,7 @@ public:
     Q_INVOKABLE void setIgnoredExtra(bool ignored);
     // Theme colors for the changed pixels. A no-op when nothing changed.
     Q_INVOKABLE void setDiffColors(const QColor &left, const QColor &right, const QColor &background);
+    Q_INVOKABLE void setImageStyle(const QString &style);
 
     static QString usageText();
     static QString unknownOption(const QString &option);

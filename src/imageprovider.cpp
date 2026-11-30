@@ -29,6 +29,17 @@ void DiffImageProvider::clear() {
     setImages({}, {}, {});
 }
 
+bool DiffImageProvider::setStyle(const QString &style) {
+    QMutexLocker lock(&m_mutex);
+    if (style == m_style)
+        return false;
+    m_style = style;
+    m_cacheValid = false;
+    m_cachedLeft = {};
+    m_cachedRight = {};
+    return true;
+}
+
 bool DiffImageProvider::setTints(const QColor &left, const QColor &right, const QColor &background) {
     QMutexLocker lock(&m_mutex);
     if (left == m_leftTint && right == m_rightTint && background == m_background)
@@ -43,7 +54,7 @@ bool DiffImageProvider::setTints(const QColor &left, const QColor &right, const 
 }
 
 QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const QColor &tint,
-                                  const QColor &background) const {
+                                  const QColor &background, const QString &style) const {
     if (photo.isNull())
         return {};
 
@@ -68,8 +79,20 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
     painter.drawImage(0, 0, photo);
     painter.end();
 
-    if (mask.size() != photo.size())
+    if (mask.size() != photo.size() || style == QLatin1String("plain"))
         return frame;
+
+    if (style == QLatin1String("changes")) {
+        // Hide every pixel that matches, so a similar pair is empty except the change.
+        for (int y = 0; y < frame.height(); ++y) {
+            const uchar *mark = mask.constScanLine(y);
+            auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+            for (int x = 0; x < frame.width(); ++x)
+                if (!mark[x])
+                    line[x] = background.rgba();
+        }
+        return frame;
+    }
 
     // Grow the mark so a small change is a patch you can find, not a hairline.
     // The picture underneath stays as opened; only the patch is tinted.
@@ -130,6 +153,7 @@ QImage DiffImageProvider::requestImage(const QString &id, QSize *size, const QSi
     QImage mask;
     QColor tint;
     QColor background;
+    QString style;
     {
         QMutexLocker lock(&m_mutex);
         const QImage &cached = right ? m_cachedRight : m_cachedLeft;
@@ -142,9 +166,10 @@ QImage DiffImageProvider::requestImage(const QString &id, QSize *size, const QSi
         mask = m_mask;
         tint = right ? m_rightTint : m_leftTint;
         background = m_background;
+        style = m_style;
     }
 
-    const QImage frame = compose(photo, mask, tint, background);
+    const QImage frame = compose(photo, mask, tint, background, style);
     {
         QMutexLocker lock(&m_mutex);
         if (right)

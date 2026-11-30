@@ -31,8 +31,11 @@ ApplicationWindow {
     readonly property color secondary: wash(theme.foreground, theme.light ? 0.68 : 0.72)
     // Pictures start in one place. Space flips which file is underneath the
     // patch, so a similar pair shows the change instead of two drawings.
-    property bool bothPictures: false
     property bool showSecond: false
+    property string imageView: "patch"
+    property string textView: "beside"
+    property int viewCursor: 0
+    property real wipe: 0.5
 
     function wash(color, alpha) {
         return Qt.rgba(color.r, color.g, color.b, alpha)
@@ -43,12 +46,49 @@ ApplicationWindow {
     function doPrimary() {
         if (!backend.leftPath || !backend.rightPath)
             backend.primaryAction()
-        else if (backend.imageMode && backend.sameImageSize) {
-            if (win.bothPictures)
-                win.bothPictures = false
+        else if (backend.imageMode && backend.sameImageSize && win.imageView === "patch")
             win.showSecond = !win.showSecond
-        } else
+        else if (backend.imageMode && win.imageView === "wipe")
+            win.wipe = win.wipe < 0.5 ? 0.75 : 0.25
+        else
             backend.nextChange(lines.currentIndex)
+    }
+
+    function viewChoices() {
+        if (backend.imageMode) {
+            return [
+                { id: "patch", name: qsTr("Patch"), detail: qsTr("One picture. The bright patch is the difference. Space switches file.") },
+                { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both pictures, with the difference marked.") },
+                { id: "changes", name: qsTr("Changes only"), detail: qsTr("Everything that matches is hidden.") },
+                { id: "wipe", name: qsTr("Wipe"), detail: qsTr("Slide the split with Left and Right.") }
+            ]
+        }
+        return [
+            { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both files, line by line.") },
+            { id: "changes", name: qsTr("Changes only"), detail: qsTr("Hide lines that match.") }
+        ]
+    }
+
+    function applyView(id) {
+        if (backend.imageMode) {
+            if ((id === "wipe" || id === "patch") && !backend.sameImageSize)
+                id = "beside"
+            win.imageView = id
+            backend.setImageStyle(id === "changes" ? "changes" : (id === "wipe" ? "plain" : "patch"))
+        } else {
+            win.textView = id
+        }
+        help.close()
+    }
+
+    function cycleView() {
+        const views = win.viewChoices()
+        const current = backend.imageMode ? win.imageView : win.textView
+        let index = 0
+        for (let i = 0; i < views.length; ++i)
+            if (views[i].id === current)
+                index = i
+        win.applyView(views[(index + 1) % views.length].id)
     }
 
     function reveal(row) {
@@ -98,24 +138,40 @@ ApplicationWindow {
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: backend.pick(0) }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: backend.pick(1) }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.swapSides() }
+    Shortcut { sequence: "B"; enabled: !win.typing; onActivated: win.cycleView() }
+    Shortcut { sequence: "Left"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.max(0.02, win.wipe - 0.04) }
+    Shortcut { sequence: "Right"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.min(0.98, win.wipe + 0.04) }
+    Shortcut { sequence: "Up"; enabled: help.opened; onActivated: win.viewCursor = Math.max(0, win.viewCursor - 1) }
+    Shortcut { sequence: "Down"; enabled: help.opened; onActivated: win.viewCursor = Math.min(win.viewChoices().length - 1, win.viewCursor + 1) }
     Shortcut {
-        sequence: "B"
-        enabled: !win.typing && backend.imageMode && backend.sameImageSize
-        onActivated: win.bothPictures = !win.bothPictures
+        sequence: "Return"
+        enabled: help.opened
+        onActivated: {
+            const views = win.viewChoices()
+            if (win.viewCursor >= 0 && win.viewCursor < views.length)
+                win.applyView(views[win.viewCursor].id)
+        }
     }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.reload() }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: backend.nextChange(lines.currentIndex) }
     Shortcut { sequence: "P"; enabled: !win.typing; onActivated: backend.previousChange(lines.currentIndex) }
     Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: win.doPrimary() }
-    Shortcut { sequence: "Up"; enabled: !win.typing && lines.count > 0; onActivated: lines.decrementCurrentIndex() }
-    Shortcut { sequence: "Down"; enabled: !win.typing && lines.count > 0; onActivated: lines.incrementCurrentIndex() }
+    Shortcut {
+        sequence: "Up"
+        enabled: !win.typing && lines.count > 0
+        onActivated: win.textView === "changes" ? backend.previousChange(lines.currentIndex) : lines.decrementCurrentIndex()
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: !win.typing && lines.count > 0
+        onActivated: win.textView === "changes" ? backend.nextChange(lines.currentIndex) : lines.incrementCurrentIndex()
+    }
 
     Connections {
         target: backend
         function onJumped(row) { Qt.callLater(function() { win.reveal(row) }) }
         function onDiffChanged() {
             win.showSecond = false
-            win.bothPictures = false
         }
     }
 
@@ -324,8 +380,14 @@ ApplicationWindow {
                         parts.push(qsTr("No newline at the end of %1").arg(backend.rightName))
                     if (cut)
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
-                    if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0)
+                    if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0 && win.imageView === "patch")
                         parts.push(qsTr("The bright patch is where they differ."))
+                    if (backend.imageMode && win.imageView === "changes")
+                        parts.push(qsTr("Only the pixels that differ are shown."))
+                    if (backend.imageMode && win.imageView === "wipe")
+                        parts.push(qsTr("Slide the split with Left and Right."))
+                    if (!backend.imageMode && win.textView === "changes" && backend.ready)
+                        parts.push(qsTr("Hide lines that match."))
                     return parts.join("\n")
                 }
             }
@@ -387,7 +449,7 @@ ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    visible: backend.imageMode && backend.sameImageSize && !win.bothPictures
+                    visible: backend.imageMode && backend.sameImageSize && win.imageView === "patch"
                     spacing: 6
 
                     Label {
@@ -428,11 +490,57 @@ ApplicationWindow {
                     }
                 }
 
+                Item {
+                    id: wipeFrame
+                    objectName: "wipe"
+                    anchors.fill: parent
+                    anchors.margins: 24
+                    visible: backend.imageMode && backend.sameImageSize && win.imageView === "wipe"
+
+                    Image {
+                        id: wipeBase
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width, implicitWidth > 0 ? implicitWidth : parent.width)
+                        height: implicitWidth > 0 ? width * implicitHeight / implicitWidth : parent.height
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: false
+                        cache: false
+                        smooth: true
+                        source: wipeFrame.visible ? "image://omadiff/right/" + backend.imageRevision : ""
+                    }
+                    Item {
+                        anchors.left: wipeBase.left
+                        anchors.top: wipeBase.top
+                        width: wipeBase.width * win.wipe
+                        height: wipeBase.height
+                        clip: true
+                        visible: wipeBase.width > 0
+
+                        Image {
+                            width: wipeBase.width
+                            height: wipeBase.height
+                            fillMode: Image.Stretch
+                            asynchronous: false
+                            cache: false
+                            smooth: true
+                            source: wipeFrame.visible ? "image://omadiff/left/" + backend.imageRevision : ""
+                        }
+                    }
+                    Rectangle {
+                        x: wipeBase.x + wipeBase.width * win.wipe - 1
+                        y: wipeBase.y
+                        width: 3
+                        height: wipeBase.height
+                        color: theme.accent
+                        visible: wipeBase.width > 0
+                    }
+                }
+
                 RowLayout {
                     id: pictures
                     objectName: "pictures"
                     anchors.fill: parent
-                    visible: backend.imageMode && (win.bothPictures || !backend.sameImageSize)
+                    visible: backend.imageMode && (win.imageView === "beside" || win.imageView === "changes" || !backend.sameImageSize)
                     spacing: 0
 
                     ColumnLayout {
@@ -594,7 +702,8 @@ ApplicationWindow {
                             required property var rightMarks
 
                             width: ListView.view.width
-                            height: Math.max(22, theme.textSize + 8)
+                            height: win.textView === "changes" && kind === "equal" ? 0 : Math.max(22, theme.textSize + 8)
+                            visible: height > 0
 
                             Rectangle {
                                 // Drawn after the panes, or their fill covers the marker.
@@ -745,6 +854,16 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 24
+        width: 488
+        height: Math.min(560, win.height - 80)
+        onOpened: {
+            const views = win.viewChoices()
+            const current = backend.imageMode ? win.imageView : win.textView
+            win.viewCursor = 0
+            for (let i = 0; i < views.length; ++i)
+                if (views[i].id === current)
+                    win.viewCursor = i
+        }
         Material.roundedScale: theme.radius
         background: Rectangle {
             color: theme.background
@@ -752,15 +871,91 @@ ApplicationWindow {
             radius: theme.radius
         }
 
-        ColumnLayout {
+        Flickable {
+            id: helpScroll
+            anchors.fill: parent
+            contentWidth: width
+            contentHeight: helpColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ColumnLayout {
+            id: helpColumn
+            width: helpScroll.width
             spacing: 8
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
             Label {
+                text: qsTr("Diff view")
+                font.bold: true
+                font.pixelSize: theme.textSize + 2
+            }
+            Label {
+                text: qsTr("Up and Down choose, Return applies.")
+                color: win.secondary
+                Layout.bottomMargin: 4
+            }
+
+            Repeater {
+                model: {
+                    const _ = translator.language
+                    const images = backend.imageMode
+                    return win.viewChoices()
+                }
+                delegate: Rectangle {
+                    id: viewRow
+                    required property int index
+                    required property var modelData
+                    Layout.fillWidth: true
+                    implicitHeight: viewText.implicitHeight + 16
+                    radius: Math.min(4, theme.radius)
+                    color: index === win.viewCursor ? (theme.colors.selection || theme.colors.muted) : "transparent"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 10
+
+                        Label {
+                            text: (backend.imageMode ? win.imageView : win.textView) === viewRow.modelData.id ? "●" : "○"
+                            color: theme.accent
+                        }
+                        ColumnLayout {
+                            id: viewText
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: viewRow.modelData.name
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: viewRow.modelData.detail
+                                wrapMode: Text.Wrap
+                                color: win.secondary
+                            }
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            win.viewCursor = viewRow.index
+                            win.applyView(viewRow.modelData.id)
+                        }
+                    }
+                }
+            }
+
+            Label {
                 text: qsTr("Shortcuts")
                 font.bold: true
                 font.pixelSize: theme.textSize + 2
+                Layout.topMargin: 12
                 Layout.bottomMargin: 4
             }
 
@@ -769,7 +964,9 @@ ApplicationWindow {
                     { keys: "1", action: qsTr("Choose the first file") },
                     { keys: "2", action: qsTr("Choose the second file") },
                     { keys: "Space", action: qsTr("Choose a file, switch picture, or the next difference") },
-                    { keys: "B", action: qsTr("Show both pictures, or one") },
+                    { keys: "B", action: qsTr("Next diff view") },
+                    { keys: "Left / Right", action: qsTr("Move the wipe") },
+                    { keys: "Return", action: qsTr("Apply the diff view") },
                     { keys: "N", action: qsTr("Next difference") },
                     { keys: "P", action: qsTr("Previous difference") },
                     { keys: "Down", action: qsTr("Move down a line") },
@@ -784,7 +981,7 @@ ApplicationWindow {
                     spacing: 24
 
                     Label {
-                        Layout.preferredWidth: 72
+                        Layout.preferredWidth: 108
                         text: modelData.keys
                         color: theme.accent
                         font.bold: true
@@ -792,9 +989,10 @@ ApplicationWindow {
                     Label {
                         text: modelData.action
                         wrapMode: Text.Wrap
-                        Layout.preferredWidth: 280
+                        Layout.preferredWidth: 250
                     }
                 }
+            }
             }
         }
     }

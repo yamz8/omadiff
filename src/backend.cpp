@@ -140,6 +140,13 @@ QQuickImageProvider *Backend::takeImageProvider() {
     return m_images;
 }
 
+void Backend::setImageStyle(const QString &style) {
+    if (!m_images || !m_images->setStyle(style))
+        return;
+    ++m_imageRevision;
+    emit diffChanged();
+}
+
 void Backend::setDiffColors(const QColor &left, const QColor &right, const QColor &background) {
     if (!m_images || !m_images->setTints(left, right, background) || !m_imageMode)
         return;
