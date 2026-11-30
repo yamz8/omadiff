@@ -63,8 +63,20 @@ ApplicationWindow {
             return qsTr("This file isn't text")
         if (code === "notUtf8")
             return qsTr("This file isn't UTF-8 text")
+        if (code === "imageTooLarge")
+            return qsTr("This image is too large to compare")
         return ""
     }
+
+    function syncImageColors() {
+        backend.setDiffColors(theme.colors.red, theme.colors.green, theme.background)
+    }
+
+    Connections {
+        target: theme
+        function onChanged() { win.syncImageColors() }
+    }
+    Component.onCompleted: syncImageColors()
 
     TextMetrics {
         id: cellMetrics
@@ -155,12 +167,22 @@ ApplicationWindow {
                             const added = backend.added
                             const removed = backend.removed
                             const ready = backend.ready
-                            if (busy && backend.rows.count === 0)
+                            const images = backend.imageMode
+                            const pixels = backend.pixelsDiffer
+                            const sameSize = backend.sameImageSize
+                            if (busy && (images || backend.rows.count === 0))
                                 return qsTr("Comparing…")
-                            if (!backend.leftPath || !backend.rightPath || backend.leftProblem || backend.rightProblem)
+                            if (!backend.leftPath || !backend.rightPath || backend.leftProblem || backend.rightProblem || backend.compareProblem)
                                 return ""
                             if (!ready)
                                 return ""
+                            if (images) {
+                                if (!sameSize)
+                                    return qsTr("Different sizes")
+                                if (pixels === 0)
+                                    return qsTr("No differences")
+                                return qsTr("%Ln pixels differ", "", pixels)
+                            }
                             if (added === 0 && removed === 0)
                                 return qsTr("No differences")
                             return qsTr("%1 added, %2 removed")
@@ -233,9 +255,12 @@ ApplicationWindow {
                     const picker = backend.pickerProblem
                     const detail = backend.pickerDetail
                     const extra = backend.ignoredExtra
+                    const mismatch = backend.compareProblem
                     const leftName = backend.leftName
                     const rightName = backend.rightName
                     let parts = []
+                    if (mismatch === "kindMismatch")
+                        parts.push(qsTr("Can't compare an image with a text file"))
                     if (picker === "unavailable")
                         parts.push(qsTr("The XDG desktop portal file chooser is not available."))
                     else if (picker === "listen")
@@ -270,7 +295,10 @@ ApplicationWindow {
                     const rightNl = backend.rightMissingNewline
                     const cut = backend.cutOff
                     const ready = backend.ready
+                    const frame = backend.firstFrame
                     let parts = []
+                    if (ready && frame)
+                        parts.push(qsTr("Showing the first frame."))
                     if (ready && leftNl && rightNl)
                         parts.push(qsTr("No newline at the end of either file"))
                     else if (ready && leftNl)
@@ -293,7 +321,8 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 520)
                     spacing: 16
-                    visible: !backend.busy && backend.rows.count === 0 && !backend.ready
+                    visible: !backend.busy && backend.rows.count === 0 && !backend.ready && !backend.imageMode
+                             && backend.compareProblem === "" && backend.leftProblem === "" && backend.rightProblem === ""
 
                     Label {
                         Layout.fillWidth: true
@@ -332,15 +361,104 @@ ApplicationWindow {
                 Label {
                     objectName: "blank"
                     anchors.centerIn: parent
-                    visible: backend.ready && backend.rows.count === 0
+                    visible: backend.ready && backend.rows.count === 0 && !backend.imageMode
                     text: qsTr("Both files are empty.")
                     color: win.secondary
+                }
+
+                RowLayout {
+                    id: pictures
+                    objectName: "pictures"
+                    anchors.fill: parent
+                    visible: backend.imageMode
+                    spacing: 0
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 8
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.margins: 12
+
+                            Image {
+                                id: leftImage
+                                objectName: "leftImage"
+                                anchors.fill: parent
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: false
+                                cache: false
+                                smooth: true
+                                source: backend.imageMode ? "image://omadiff/left/" + backend.imageRevision : ""
+                            }
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.bottomMargin: 8
+                            color: win.secondary
+                            text: {
+                                const _ = translator.language
+                                const w = backend.leftImageWidth
+                                const h = backend.leftImageHeight
+                                if (w <= 0)
+                                    return ""
+                                return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
+                                        + Number(h).toLocaleString(Qt.locale(), "f", 0)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 1
+                        Layout.maximumWidth: 1
+                        color: theme.colors.selection || theme.colors.muted
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 8
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.margins: 12
+
+                            Image {
+                                id: rightImage
+                                objectName: "rightImage"
+                                anchors.fill: parent
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: false
+                                cache: false
+                                smooth: true
+                                source: backend.imageMode ? "image://omadiff/right/" + backend.imageRevision : ""
+                            }
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.bottomMargin: 8
+                            color: win.secondary
+                            text: {
+                                const _ = translator.language
+                                const w = backend.rightImageWidth
+                                const h = backend.rightImageHeight
+                                if (w <= 0)
+                                    return ""
+                                return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
+                                        + Number(h).toLocaleString(Qt.locale(), "f", 0)
+                            }
+                        }
+                    }
                 }
 
                 Flickable {
                     id: scroller
                     anchors.fill: parent
-                    visible: backend.rows.count > 0
+                    visible: backend.rows.count > 0 && !backend.imageMode
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     flickableDirection: Flickable.HorizontalFlick

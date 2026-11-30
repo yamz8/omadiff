@@ -6,7 +6,13 @@ Show the difference between two files, side by side.
 
 Choose a file for each side, or start it with the two paths (`omadiff morning.txt evening.txt`). Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. The originals are never modified.
 
-A file over 8 MB, a directory, or a file that isn't UTF-8 text is reported in the window rather than shown as garbage.
+A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
+
+Pictures are shown side by side, with the changed pixels marked.
+
+![Two pictures, with the pixels that differ marked](screenshot-images.png)
+
+PNG, JPEG, GIF, WebP, BMP and TIFF work. An SVG stays text, so the markup is what you compare. A file with more than one frame shows the first, and says so.
 
 Omadiff follows the desktop's theme, text size, and language, including right to left.
 

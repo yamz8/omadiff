@@ -1,6 +1,7 @@
 #include "backend.h"
 
 #include "diff.h"
+#include "imagediff.h"
 #include "portalfilepicker.h"
 
 #include <QCoreApplication>
@@ -23,7 +24,33 @@ struct CompareOutcome {
     TextFile right;
     DiffDocument document;
     bool compared = false;
+    bool images = false;
+    bool sameSize = false;
+    bool firstFrame = false;
+    int pixelsDiffer = -1;
+    int leftWidth = 0;
+    int leftHeight = 0;
+    int rightWidth = 0;
+    int rightHeight = 0;
+    QString compareProblem;
+    QImage leftDisplay;
+    QImage rightDisplay;
+    QImage mask;
 };
+
+// A picture is not UTF-8 text, so the text reader refuses it. Try it as a
+// picture then, and keep the text error when it is not one of those either.
+void considerImage(const QString &path, TextFile *file, ImageLoad *image) {
+    if (file->problem != QLatin1String(FileProblem::Binary) && file->problem != QLatin1String(FileProblem::NotUtf8))
+        return;
+    *image = loadImageFile(path);
+    if (image->tooLarge) {
+        file->problem = QStringLiteral("imageTooLarge");
+        return;
+    }
+    if (!image->image.isNull())
+        file->problem.clear();
+}
 
 QString localPath(const QString &path) {
     if (path.startsWith(QLatin1String("file:")))
@@ -36,16 +63,45 @@ CompareOutcome compareFiles(int generation, const QString &leftPath, const QStri
     outcome.generation = generation;
     outcome.left = readTextFile(leftPath);
     outcome.right = readTextFile(rightPath);
-    if (outcome.left.problem.isEmpty() && outcome.right.problem.isEmpty()) {
-        outcome.document = diffText(outcome.left.text, outcome.right.text);
-        outcome.compared = true;
+    ImageLoad leftImage;
+    ImageLoad rightImage;
+    considerImage(leftPath, &outcome.left, &leftImage);
+    considerImage(rightPath, &outcome.right, &rightImage);
+    if (!outcome.left.problem.isEmpty() || !outcome.right.problem.isEmpty())
+        return outcome;
+
+    const bool leftIsImage = !leftImage.image.isNull();
+    const bool rightIsImage = !rightImage.image.isNull();
+    if (leftIsImage != rightIsImage) {
+        outcome.compareProblem = QStringLiteral("kindMismatch");
+        return outcome;
     }
+    if (leftIsImage) {
+        const ImagePair pair = compareImages(leftImage.image, rightImage.image);
+        outcome.images = true;
+        outcome.compared = true;
+        outcome.sameSize = pair.sameSize;
+        outcome.pixelsDiffer = pair.pixelsDiffer;
+        outcome.firstFrame = leftImage.firstFrame || rightImage.firstFrame;
+        outcome.leftWidth = leftImage.image.width();
+        outcome.leftHeight = leftImage.image.height();
+        outcome.rightWidth = rightImage.image.width();
+        outcome.rightHeight = rightImage.image.height();
+        outcome.leftDisplay = pair.leftDisplay;
+        outcome.rightDisplay = pair.rightDisplay;
+        outcome.mask = pair.mask;
+        return outcome;
+    }
+
+    outcome.document = diffText(outcome.left.text, outcome.right.text);
+    outcome.compared = true;
     return outcome;
 }
 
 } // namespace
 
-Backend::Backend(FilePicker *picker, QObject *parent) : QObject(parent), m_picker(picker), m_rows(this) {
+Backend::Backend(FilePicker *picker, QObject *parent)
+    : QObject(parent), m_picker(picker), m_images(new DiffImageProvider), m_rows(this) {
     if (!m_picker)
         m_picker = new PortalFilePicker(this);
     connect(m_picker, &FilePicker::fileSelected, this, [this](int side, const QUrl &url) {
@@ -72,6 +128,36 @@ Backend::Backend(FilePicker *picker, QObject *parent) : QObject(parent), m_picke
     });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &Backend::noteDiskChange);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &Backend::noteDiskChange);
+}
+
+Backend::~Backend() {
+    if (m_imagesOwned)
+        delete m_images;
+}
+
+QQuickImageProvider *Backend::takeImageProvider() {
+    m_imagesOwned = false;
+    return m_images;
+}
+
+void Backend::setDiffColors(const QColor &left, const QColor &right, const QColor &background) {
+    if (!m_images || !m_images->setTints(left, right, background) || !m_imageMode)
+        return;
+    ++m_imageRevision;
+    emit diffChanged();
+}
+
+void Backend::clearImages() {
+    m_imageMode = false;
+    m_sameImageSize = false;
+    m_firstFrame = false;
+    m_pixelsDiffer = -1;
+    m_leftImageWidth = 0;
+    m_leftImageHeight = 0;
+    m_rightImageWidth = 0;
+    m_rightImageHeight = 0;
+    if (m_images)
+        m_images->clear();
 }
 
 QString Backend::usageText() {
@@ -214,7 +300,8 @@ void Backend::rewatch() {
 void Backend::startCompare() {
     const int generation = ++m_generation;
     const bool keep = m_shownLeft == m_leftPath && m_shownRight == m_rightPath
-                      && (m_rows.count() > 0 || !m_leftProblem.isEmpty() || !m_rightProblem.isEmpty());
+                      && (m_rows.count() > 0 || m_imageMode || !m_leftProblem.isEmpty() || !m_rightProblem.isEmpty()
+                          || !m_compareProblem.isEmpty());
     m_shownLeft = m_leftPath;
     m_shownRight = m_rightPath;
     if (!keep) {
@@ -230,6 +317,8 @@ void Backend::startCompare() {
         m_rightMissingNewline = false;
         m_cutOff = false;
         m_ready = false;
+        m_compareProblem.clear();
+        clearImages();
         if (m_cursorRow != -1) {
             m_cursorRow = -1;
             emit cursorRowChanged();
@@ -256,11 +345,30 @@ void Backend::startCompare() {
         if (self && outcome.generation == self->m_generation) {
             self->m_leftProblem = outcome.left.problem;
             self->m_rightProblem = outcome.right.problem;
+            self->m_compareProblem = outcome.compareProblem;
             self->m_leftMissingNewline = outcome.left.missingNewline;
             self->m_rightMissingNewline = outcome.right.missingNewline;
             self->m_stamps.insert(self->m_leftPath, {outcome.left.stampSize, outcome.left.stampMtime});
             self->m_stamps.insert(self->m_rightPath, {outcome.right.stampSize, outcome.right.stampMtime});
-            if (outcome.compared) {
+            if (outcome.images) {
+                self->m_rows.setRows({});
+                self->m_changes.clear();
+                self->m_added = 0;
+                self->m_removed = 0;
+                self->m_cutOff = false;
+                self->m_images->setImages(outcome.leftDisplay, outcome.rightDisplay, outcome.mask);
+                self->m_imageMode = true;
+                self->m_sameImageSize = outcome.sameSize;
+                self->m_pixelsDiffer = outcome.pixelsDiffer;
+                self->m_firstFrame = outcome.firstFrame;
+                self->m_leftImageWidth = outcome.leftWidth;
+                self->m_leftImageHeight = outcome.leftHeight;
+                self->m_rightImageWidth = outcome.rightWidth;
+                self->m_rightImageHeight = outcome.rightHeight;
+                ++self->m_imageRevision;
+                self->m_ready = true;
+            } else if (outcome.compared) {
+                self->clearImages();
                 self->m_rows.setRows(outcome.document.rows);
                 self->m_added = outcome.document.added;
                 self->m_removed = outcome.document.removed;
@@ -282,11 +390,12 @@ void Backend::startCompare() {
                 self->m_removed = 0;
                 self->m_ready = false;
                 self->m_cutOff = false;
+                self->clearImages();
             }
             emit self->diffChanged();
             self->setBusy(false);
             self->rewatch();
-            if (outcome.compared)
+            if (outcome.compared && !outcome.images)
                 self->jump(self->m_changes.isEmpty() ? 0 : self->m_changes.first());
             // A save that landed while the read was in flight still needs a pass.
             if (self->diskChanged(self->m_leftPath) || self->diskChanged(self->m_rightPath))

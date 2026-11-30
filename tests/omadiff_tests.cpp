@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -17,6 +18,7 @@
 #include "backend.h"
 #include "diff.h"
 #include "filepicker.h"
+#include "imagediff.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -370,6 +372,83 @@ private slots:
         QTRY_COMPARE(backend.added(), 1);
     }
 
+    void changedPixelsAreCounted() {
+        QImage left(6, 4, QImage::Format_ARGB32);
+        left.fill(Qt::white);
+        QImage right = left;
+        right.setPixel(1, 2, qRgb(1, 2, 3));
+        const ImagePair pair = compareImages(left, right);
+        QVERIFY(pair.sameSize);
+        QCOMPARE(pair.pixelsDiffer, 1);
+        QCOMPARE(pair.mask.size(), pair.leftDisplay.size());
+        QVERIFY(pair.mask.constScanLine(2)[1] == 255);
+
+        right = left;
+        QCOMPARE(compareImages(left, right).pixelsDiffer, 0);
+
+        QImage taller(6, 5, QImage::Format_ARGB32);
+        taller.fill(Qt::white);
+        const ImagePair sizes = compareImages(left, taller);
+        QVERIFY(!sizes.sameSize);
+        QCOMPARE(sizes.pixelsDiffer, -1);
+    }
+
+    void anImageOverTheCapIsRefused() {
+        QTemporaryDir dir;
+        QImage image(3, 3, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("big.png")));
+        const ImageLoad loaded = loadImageFile(dir.filePath("big.png"), 4);
+        QVERIFY(loaded.tooLarge);
+        QVERIFY(loaded.image.isNull());
+    }
+
+    void imagesReportChangedPixels() {
+        QTemporaryDir dir;
+        QImage left(8, 6, QImage::Format_ARGB32);
+        left.fill(Qt::white);
+        QImage right = left;
+        right.setPixel(2, 3, qRgb(0, 0, 0));
+        QVERIFY(left.save(dir.filePath("a.png")));
+        QVERIFY(right.save(dir.filePath("b.png")));
+
+        Backend backend;
+        backend.openPath(0, dir.filePath("a.png"));
+        backend.openPath(1, dir.filePath("b.png"));
+        QTRY_VERIFY(backend.imageMode());
+        QVERIFY(!backend.busy());
+        QVERIFY(backend.sameImageSize());
+        QCOMPARE(backend.pixelsDiffer(), 1);
+        QCOMPARE(backend.leftImageWidth(), 8);
+        QCOMPARE(backend.rightImageHeight(), 6);
+    }
+
+    void anImageAndTextAreNotCompared() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("note.txt"), "hello\n"));
+        QImage image(4, 4, QImage::Format_ARGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(dir.filePath("pic.png")));
+
+        Backend backend;
+        backend.openPath(0, dir.filePath("note.txt"));
+        backend.openPath(1, dir.filePath("pic.png"));
+        QTRY_COMPARE(backend.compareProblem(), QString("kindMismatch"));
+        QVERIFY(!backend.imageMode());
+        QVERIFY(!backend.ready());
+    }
+
+    void aBinaryFileThatIsNotAnImageStaysBinary() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("note.txt"), "hello\n"));
+        QVERIFY(write(dir.filePath("blob"), QByteArray("a\0b", 3)));
+        Backend backend;
+        backend.openPath(0, dir.filePath("note.txt"));
+        backend.openPath(1, dir.filePath("blob"));
+        QTRY_COMPARE(backend.rightProblem(), QString(FileProblem::Binary));
+        QVERIFY(!backend.imageMode());
+    }
+
     void nextChangeWalksTheDifferences() {
         Backend backend;
         QTemporaryDir dir;
@@ -630,6 +709,52 @@ private slots:
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowShowsAnImageDifference() {
+        QTemporaryDir dir;
+        QImage left(32, 24, QImage::Format_ARGB32);
+        left.fill(QColor("#1a1b26"));
+        left.fill(QColor("#FFD60A"));
+        QImage right = left;
+        right.fill(QColor("#1a1b26"));
+        for (int y = 4; y < 16; ++y)
+            for (int x = 4; x < 16; ++x)
+                right.setPixel(x, y, qRgb(255, 214, 10));
+        QVERIFY(left.save(dir.filePath("left.png")));
+        QVERIFY(right.save(dir.filePath("right.png")));
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend;
+        backend.openPath(0, dir.filePath("left.png"));
+        backend.openPath(1, dir.filePath("right.png"));
+
+        QQmlApplicationEngine engine;
+        engine.addImageProvider(QStringLiteral("omadiff"), backend.takeImageProvider());
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *status = item(window->contentItem(), "status");
+        QVERIFY(status);
+        QTRY_VERIFY(status->property("text").toString().contains(QString("pixel")));
+        auto *picture = item(window->contentItem(), "leftImage");
+        QVERIFY(picture);
+        QTRY_COMPARE(picture->property("status").toInt(), 1);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

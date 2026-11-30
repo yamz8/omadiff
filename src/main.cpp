@@ -104,6 +104,7 @@ int main(int argc, char *argv[]) {
         backend.openPath(1, launch.files.at(1));
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("omadiff"), backend.takeImageProvider());
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);

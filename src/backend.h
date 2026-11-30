@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
@@ -8,6 +9,7 @@
 
 #include "diffmodel.h"
 #include "filepicker.h"
+#include "imageprovider.h"
 
 // The two files and the diff between them. Reading and comparing happen off
 // the GUI thread; everything QML reads is a property updated when that finishes.
@@ -34,11 +36,22 @@ class Backend : public QObject {
     Q_PROPERTY(int leftDigits READ leftDigits NOTIFY diffChanged)
     Q_PROPERTY(int rightDigits READ rightDigits NOTIFY diffChanged)
     Q_PROPERTY(int cursorRow READ cursorRow NOTIFY cursorRowChanged)
+    Q_PROPERTY(bool imageMode READ imageMode NOTIFY diffChanged)
+    Q_PROPERTY(bool sameImageSize READ sameImageSize NOTIFY diffChanged)
+    Q_PROPERTY(int pixelsDiffer READ pixelsDiffer NOTIFY diffChanged)
+    Q_PROPERTY(int imageRevision READ imageRevision NOTIFY diffChanged)
+    Q_PROPERTY(int leftImageWidth READ leftImageWidth NOTIFY diffChanged)
+    Q_PROPERTY(int leftImageHeight READ leftImageHeight NOTIFY diffChanged)
+    Q_PROPERTY(int rightImageWidth READ rightImageWidth NOTIFY diffChanged)
+    Q_PROPERTY(int rightImageHeight READ rightImageHeight NOTIFY diffChanged)
+    Q_PROPERTY(bool firstFrame READ firstFrame NOTIFY diffChanged)
+    Q_PROPERTY(QString compareProblem READ compareProblem NOTIFY diffChanged)
     Q_PROPERTY(DiffModel *rows READ rows CONSTANT)
 
 public:
     // picker is optional so tests can inject a fake. A null picker uses the portal.
     explicit Backend(FilePicker *picker = nullptr, QObject *parent = nullptr);
+    ~Backend() override;
 
     QString leftPath() const { return m_leftPath; }
     QString rightPath() const { return m_rightPath; }
@@ -61,7 +74,20 @@ public:
     int leftDigits() const { return m_leftDigits; }
     int rightDigits() const { return m_rightDigits; }
     int cursorRow() const { return m_cursorRow; }
+    bool imageMode() const { return m_imageMode; }
+    bool sameImageSize() const { return m_sameImageSize; }
+    int pixelsDiffer() const { return m_pixelsDiffer; }
+    int imageRevision() const { return m_imageRevision; }
+    int leftImageWidth() const { return m_leftImageWidth; }
+    int leftImageHeight() const { return m_leftImageHeight; }
+    int rightImageWidth() const { return m_rightImageWidth; }
+    int rightImageHeight() const { return m_rightImageHeight; }
+    bool firstFrame() const { return m_firstFrame; }
+    QString compareProblem() const { return m_compareProblem; }
     DiffModel *rows() { return &m_rows; }
+
+    // The engine takes ownership. Called once, before the window loads.
+    QQuickImageProvider *takeImageProvider();
 
     Q_INVOKABLE void openPath(int side, const QString &path);
     Q_INVOKABLE void pick(int side);
@@ -74,6 +100,8 @@ public:
     Q_INVOKABLE int nextChange(int fromRow);
     Q_INVOKABLE int previousChange(int fromRow);
     Q_INVOKABLE void setIgnoredExtra(bool ignored);
+    // Theme colors for the changed pixels. A no-op when nothing changed.
+    Q_INVOKABLE void setDiffColors(const QColor &left, const QColor &right, const QColor &background);
 
     static QString usageText();
     static QString unknownOption(const QString &option);
@@ -103,8 +131,11 @@ private:
     void rewatch();
     void jump(int row);
     void setBusy(bool busy);
+    void clearImages();
 
     FilePicker *m_picker = nullptr;
+    DiffImageProvider *m_images = nullptr;
+    bool m_imagesOwned = true;
     DiffModel m_rows;
     QString m_leftPath;
     QString m_rightPath;
@@ -128,6 +159,16 @@ private:
     int m_rightDigits = 2;
     int m_cursorRow = -1;
     int m_generation = 0;
+    bool m_imageMode = false;
+    bool m_sameImageSize = false;
+    bool m_firstFrame = false;
+    int m_pixelsDiffer = -1;
+    int m_imageRevision = 0;
+    int m_leftImageWidth = 0;
+    int m_leftImageHeight = 0;
+    int m_rightImageWidth = 0;
+    int m_rightImageHeight = 0;
+    QString m_compareProblem;
     QVector<int> m_changes;
     QHash<QString, Stamp> m_stamps;
     QFileSystemWatcher m_watcher;

@@ -1,0 +1,34 @@
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QMutex>
+#include <QQuickImageProvider>
+
+// Hands the window the two pictures, with changed pixels already tinted.
+// requestImage can run off the GUI thread, so the pictures are guarded.
+class DiffImageProvider : public QQuickImageProvider {
+public:
+    DiffImageProvider();
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &requested) override;
+
+    void setImages(const QImage &left, const QImage &right, const QImage &mask);
+    void clear();
+    // Returns whether the tint changed, so the window can reload the pictures.
+    bool setTints(const QColor &left, const QColor &right, const QColor &background);
+
+private:
+    QImage compose(const QImage &photo, const QImage &mask, const QColor &tint, const QColor &background) const;
+
+    mutable QMutex m_mutex;
+    QImage m_left;
+    QImage m_right;
+    QImage m_mask;
+    QColor m_leftTint = QColor("#f7768e");
+    QColor m_rightTint = QColor("#9ece6a");
+    QColor m_background = QColor("#0e0e10");
+    QImage m_cachedLeft;
+    QImage m_cachedRight;
+    bool m_cacheValid = false;
+};
