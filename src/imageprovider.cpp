@@ -71,43 +71,56 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
     if (mask.size() != photo.size())
         return frame;
 
-    // Matching pixels step back, so the picture still looks like the file
-    // that was opened. Only the edge of a change is painted, in the tint:
-    // washing the whole region made two similar pictures look like different drawings.
-    const int keep = 70;
-    const int fade = 255 - keep;
-    const int br = background.red();
-    const int bg = background.green();
-    const int bb = background.blue();
+    // Grow the mark so a small change is a patch you can find, not a hairline.
+    // The picture underneath stays as opened; only the patch is tinted.
+    const int radius = 14;
     const int width = frame.width();
     const int height = frame.height();
-    auto marked = [&](int x, int y) {
-        return x >= 0 && y >= 0 && x < width && y < height && mask.constScanLine(y)[x];
-    };
+    QImage wide(width, height, QImage::Format_Alpha8);
+    wide.fill(0);
+    QImage grown(width, height, QImage::Format_Alpha8);
+    grown.fill(0);
     for (int y = 0; y < height; ++y) {
+        const uchar *src = mask.constScanLine(y);
+        uchar *dst = wide.scanLine(y);
+        for (int x = 0; x < width; ++x) {
+            const int x0 = std::max(0, x - radius);
+            const int x1 = std::min(width - 1, x + radius);
+            uchar value = 0;
+            for (int i = x0; i <= x1; ++i)
+                value = std::max(value, src[i]);
+            dst[x] = value;
+        }
+    }
+    for (int y = 0; y < height; ++y) {
+        uchar *dst = grown.scanLine(y);
+        const int y0 = std::max(0, y - radius);
+        const int y1 = std::min(height - 1, y + radius);
+        for (int x = 0; x < width; ++x) {
+            uchar value = 0;
+            for (int i = y0; i <= y1; ++i)
+                value = std::max(value, wide.constScanLine(i)[x]);
+            dst[x] = value;
+        }
+    }
+
+    const int strength = 170;
+    const int keep = 255 - strength;
+    const int tr = tint.red();
+    const int tg = tint.green();
+    const int tb = tint.blue();
+    for (int y = 0; y < height; ++y) {
+        const uchar *mark = grown.constScanLine(y);
         auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
         for (int x = 0; x < width; ++x) {
-            if (marked(x, y))
+            if (!mark[x])
                 continue;
             const QRgb pixel = line[x];
-            line[x] = qRgb((qRed(pixel) * keep + br * fade) / 255, (qGreen(pixel) * keep + bg * fade) / 255,
-                           (qBlue(pixel) * keep + bb * fade) / 255);
+            line[x] = qRgb((qRed(pixel) * keep + tr * strength) / 255, (qGreen(pixel) * keep + tg * strength) / 255,
+                           (qBlue(pixel) * keep + tb * strength) / 255);
         }
     }
-    const QRgb edge = tint.rgb();
-    for (int y = 0; y < height; ++y) {
-        auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
-        for (int x = 0; x < width; ++x) {
-            if (!marked(x, y))
-                continue;
-            bool boundary = false;
-            for (int dy = -2; dy <= 2 && !boundary; ++dy)
-                for (int dx = -2; dx <= 2 && !boundary; ++dx)
-                    boundary = !marked(x + dx, y + dy);
-            if (boundary)
-                line[x] = edge;
-        }
-    }
+    Q_UNUSED(background);
     return frame;
 }
 

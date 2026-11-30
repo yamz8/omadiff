@@ -92,7 +92,13 @@ ImagePair compareImages(const QImage &left, const QImage &right) {
         const auto *pb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
         uchar *mark = full.scanLine(y);
         for (int x = 0; x < a.width(); ++x) {
-            if (pa[x] != pb[x]) {
+            // A few levels of difference is compression noise, not a change
+            // you can see. A real edit clears this easily.
+            const int dr = qAbs(qRed(pa[x]) - qRed(pb[x]));
+            const int dg = qAbs(qGreen(pa[x]) - qGreen(pb[x]));
+            const int db = qAbs(qBlue(pa[x]) - qBlue(pb[x]));
+            const int da = qAbs(qAlpha(pa[x]) - qAlpha(pb[x]));
+            if (dr > 24 || dg > 24 || db > 24 || da > 24) {
                 mark[x] = 255;
                 ++differ;
             }

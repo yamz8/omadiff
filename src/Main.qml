@@ -29,6 +29,10 @@ ApplicationWindow {
     // Theme muted colors are often too faint on the header. Mix the foreground
     // toward transparent so secondary text stays readable on light and dark.
     readonly property color secondary: wash(theme.foreground, theme.light ? 0.68 : 0.72)
+    // Pictures start in one place. Space flips which file is underneath the
+    // patch, so a similar pair shows the change instead of two drawings.
+    property bool bothPictures: false
+    property bool showSecond: false
 
     function wash(color, alpha) {
         return Qt.rgba(color.r, color.g, color.b, alpha)
@@ -39,7 +43,11 @@ ApplicationWindow {
     function doPrimary() {
         if (!backend.leftPath || !backend.rightPath)
             backend.primaryAction()
-        else
+        else if (backend.imageMode && backend.sameImageSize) {
+            if (win.bothPictures)
+                win.bothPictures = false
+            win.showSecond = !win.showSecond
+        } else
             backend.nextChange(lines.currentIndex)
     }
 
@@ -69,7 +77,7 @@ ApplicationWindow {
     }
 
     function syncImageColors() {
-        backend.setDiffColors(theme.colors.red, theme.colors.green, theme.background)
+        backend.setDiffColors(theme.accent, theme.accent, theme.background)
     }
 
     Connections {
@@ -90,6 +98,11 @@ ApplicationWindow {
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: backend.pick(0) }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: backend.pick(1) }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.swapSides() }
+    Shortcut {
+        sequence: "B"
+        enabled: !win.typing && backend.imageMode && backend.sameImageSize
+        onActivated: win.bothPictures = !win.bothPictures
+    }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.reload() }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: backend.nextChange(lines.currentIndex) }
     Shortcut { sequence: "P"; enabled: !win.typing; onActivated: backend.previousChange(lines.currentIndex) }
@@ -100,6 +113,10 @@ ApplicationWindow {
     Connections {
         target: backend
         function onJumped(row) { Qt.callLater(function() { win.reveal(row) }) }
+        function onDiffChanged() {
+            win.showSecond = false
+            win.bothPictures = false
+        }
     }
 
     Item {
@@ -308,7 +325,7 @@ ApplicationWindow {
                     if (cut)
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
                     if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0)
-                        parts.push(qsTr("Outlined pixels are not the same."))
+                        parts.push(qsTr("The bright patch is where they differ."))
                     return parts.join("\n")
                 }
             }
@@ -368,11 +385,54 @@ ApplicationWindow {
                     color: win.secondary
                 }
 
+                ColumnLayout {
+                    anchors.fill: parent
+                    visible: backend.imageMode && backend.sameImageSize && !win.bothPictures
+                    spacing: 6
+
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 12
+                        text: win.showSecond ? qsTr("Second file") : qsTr("First file")
+                        color: theme.accent
+                        font.bold: true
+                    }
+                    Label {
+                        objectName: "shownFile"
+                        Layout.alignment: Qt.AlignHCenter
+                        text: win.showSecond ? backend.rightName : backend.leftName
+                        color: theme.foreground
+                    }
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("Space shows the other file.")
+                        color: win.secondary
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Image {
+                            id: flipImage
+                            objectName: "flipImage"
+                            anchors.fill: parent
+                            anchors.margins: 24
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: false
+                            cache: false
+                            smooth: true
+                            source: backend.imageMode
+                                   ? "image://omadiff/" + (win.showSecond ? "right/" : "left/") + backend.imageRevision
+                                   : ""
+                        }
+                    }
+                }
+
                 RowLayout {
                     id: pictures
                     objectName: "pictures"
                     anchors.fill: parent
-                    visible: backend.imageMode
+                    visible: backend.imageMode && (win.bothPictures || !backend.sameImageSize)
                     spacing: 0
 
                     ColumnLayout {
@@ -708,7 +768,8 @@ ApplicationWindow {
                 model: [
                     { keys: "1", action: qsTr("Choose the first file") },
                     { keys: "2", action: qsTr("Choose the second file") },
-                    { keys: "Space", action: qsTr("Choose a file, or the next difference") },
+                    { keys: "Space", action: qsTr("Choose a file, switch picture, or the next difference") },
+                    { keys: "B", action: qsTr("Show both pictures, or one") },
                     { keys: "N", action: qsTr("Next difference") },
                     { keys: "P", action: qsTr("Previous difference") },
                     { keys: "Down", action: qsTr("Move down a line") },

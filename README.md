@@ -8,7 +8,7 @@ Choose a file for each side, or start it with the two paths (`omadiff morning.tx
 
 A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
 
-Pictures are shown side by side, with the changed pixels marked.
+Pictures open in one place. A bright patch shows where they differ, and Space switches to the other file so you can see what changed there. B shows both at once.
 
 ![Two pictures, with the pixels that differ marked](screenshot-images.png)
 
@@ -22,7 +22,8 @@ Omadiff follows the desktop's theme, text size, and language, including right to
 | --- | --- |
 | 1 | Choose the first file |
 | 2 | Choose the second file |
-| Space | Choose a file, or the next difference |
+| Space | Choose a file, switch picture, or the next difference |
+| B | Show both pictures, or one |
 | N | Next difference |
 | P | Previous difference |
 | Down | Move down a line |

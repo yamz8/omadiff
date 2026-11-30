@@ -380,6 +380,12 @@ private slots:
         const ImagePair pair = compareImages(left, right);
         QVERIFY(pair.sameSize);
         QCOMPARE(pair.pixelsDiffer, 1);
+        QImage noisy = left;
+        noisy.setPixel(0, 0, qRgb(250, 250, 250));
+        QCOMPARE(compareImages(left, noisy).pixelsDiffer, 0);
+        QImage edited = left;
+        edited.setPixel(0, 0, qRgb(80, 80, 80));
+        QCOMPARE(compareImages(left, edited).pixelsDiffer, 1);
         QCOMPARE(pair.mask.size(), pair.leftDisplay.size());
         QVERIFY(pair.mask.constScanLine(2)[1] == 255);
 
@@ -752,7 +758,7 @@ private slots:
         auto *status = item(window->contentItem(), "status");
         QVERIFY(status);
         QTRY_VERIFY(status->property("text").toString().contains(QString("pixel")));
-        auto *picture = item(window->contentItem(), "leftImage");
+        auto *picture = item(window->contentItem(), "flipImage");
         QVERIFY(picture);
         QTRY_COMPARE(picture->property("status").toInt(), 1);
 
