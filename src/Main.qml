@@ -32,7 +32,7 @@ ApplicationWindow {
     // Pictures start in one place. Space flips which file is underneath the
     // patch, so a similar pair shows the change instead of two drawings.
     property bool showSecond: false
-    property string imageView: "patch"
+    property string imageView: "beside"
     property string textView: "beside"
     property int viewCursor: 0
     property real wipe: 0.5
