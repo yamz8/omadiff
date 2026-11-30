@@ -127,22 +127,37 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
         }
     }
 
-    const int strength = 170;
-    const int keep = 255 - strength;
-    const int tr = tint.red();
-    const int tg = tint.green();
-    const int tb = tint.blue();
+    // The theme accent can be the same hue as the picture, which hides a tint.
+    // A light pixel gets a black ring, a dark pixel a white one, with a yellow
+    // fill so the spot stays obvious either way.
+    auto lum = [](QRgb pixel) {
+        return (2126 * qRed(pixel) + 7152 * qGreen(pixel) + 722 * qBlue(pixel)) / 10000;
+    };
+    auto onMask = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < width && y < height && grown.constScanLine(y)[x];
+    };
+    const int fill = 110;
+    const int keep = 255 - fill;
     for (int y = 0; y < height; ++y) {
         const uchar *mark = grown.constScanLine(y);
         auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
         for (int x = 0; x < width; ++x) {
             if (!mark[x])
                 continue;
+            bool edge = false;
+            for (int dy = -3; dy <= 3 && !edge; ++dy)
+                for (int dx = -3; dx <= 3 && !edge; ++dx)
+                    edge = !onMask(x + dx, y + dy);
+            if (edge) {
+                line[x] = lum(line[x]) > 140 ? qRgb(0, 0, 0) : qRgb(255, 255, 255);
+                continue;
+            }
             const QRgb pixel = line[x];
-            line[x] = qRgb((qRed(pixel) * keep + tr * strength) / 255, (qGreen(pixel) * keep + tg * strength) / 255,
-                           (qBlue(pixel) * keep + tb * strength) / 255);
+            line[x] = qRgb((qRed(pixel) * keep + 255 * fill) / 255, (qGreen(pixel) * keep + 214 * fill) / 255,
+                           (qBlue(pixel) * keep + 10 * fill) / 255);
         }
     }
+    Q_UNUSED(tint);
     Q_UNUSED(background);
     return frame;
 }
