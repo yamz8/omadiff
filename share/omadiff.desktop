@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Omadiff
+Name[da]=Omadiff
+Comment=Show the difference between two files
+Comment[da]=Vis forskellen mellem to filer
+Exec=omadiff %F
+Icon=omadiff
+Terminal=false
+Categories=Utility;
+StartupWMClass=omadiff

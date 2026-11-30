@@ -1,0 +1,29 @@
+# Omadiff
+
+![Omadiff showing a line-by-line difference](screenshot.png)
+
+Show the difference between two files, side by side.
+
+Choose a file for each side, or start it with the two paths (`omadiff morning.txt evening.txt`). Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. The originals are never modified.
+
+A file over 8 MB, a directory, or a file that isn't UTF-8 text is reported in the window rather than shown as garbage.
+
+Omadiff follows the desktop's theme, text size, and language, including right to left.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| 1 | Choose the first file |
+| 2 | Choose the second file |
+| Space | Choose a file, or the next difference |
+| N | Next difference |
+| P | Previous difference |
+| Down | Move down a line |
+| Up | Move up a line |
+| S | Swap the files |
+| R | Reload the files |
+| ? | Show or hide the shortcuts |
+| Q | Quit |
+
+`omadiff --help` prints usage.
