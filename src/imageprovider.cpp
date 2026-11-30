@@ -71,20 +71,41 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
     if (mask.size() != photo.size())
         return frame;
 
-    const int strength = 150;
-    const int keep = 255 - strength;
-    const int tr = tint.red();
-    const int tg = tint.green();
-    const int tb = tint.blue();
-    for (int y = 0; y < frame.height(); ++y) {
-        const uchar *mark = mask.constScanLine(y);
+    // Matching pixels step back, so the picture still looks like the file
+    // that was opened. Only the edge of a change is painted, in the tint:
+    // washing the whole region made two similar pictures look like different drawings.
+    const int keep = 70;
+    const int fade = 255 - keep;
+    const int br = background.red();
+    const int bg = background.green();
+    const int bb = background.blue();
+    const int width = frame.width();
+    const int height = frame.height();
+    auto marked = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < width && y < height && mask.constScanLine(y)[x];
+    };
+    for (int y = 0; y < height; ++y) {
         auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
-        for (int x = 0; x < frame.width(); ++x) {
-            if (!mark[x])
+        for (int x = 0; x < width; ++x) {
+            if (marked(x, y))
                 continue;
             const QRgb pixel = line[x];
-            line[x] = qRgb((qRed(pixel) * keep + tr * strength) / 255, (qGreen(pixel) * keep + tg * strength) / 255,
-                           (qBlue(pixel) * keep + tb * strength) / 255);
+            line[x] = qRgb((qRed(pixel) * keep + br * fade) / 255, (qGreen(pixel) * keep + bg * fade) / 255,
+                           (qBlue(pixel) * keep + bb * fade) / 255);
+        }
+    }
+    const QRgb edge = tint.rgb();
+    for (int y = 0; y < height; ++y) {
+        auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+        for (int x = 0; x < width; ++x) {
+            if (!marked(x, y))
+                continue;
+            bool boundary = false;
+            for (int dy = -2; dy <= 2 && !boundary; ++dy)
+                for (int dx = -2; dx <= 2 && !boundary; ++dx)
+                    boundary = !marked(x + dx, y + dy);
+            if (boundary)
+                line[x] = edge;
         }
     }
     return frame;

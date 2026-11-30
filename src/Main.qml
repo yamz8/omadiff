@@ -307,6 +307,8 @@ ApplicationWindow {
                         parts.push(qsTr("No newline at the end of %1").arg(backend.rightName))
                     if (cut)
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
+                    if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0)
+                        parts.push(qsTr("Outlined pixels are not the same."))
                     return parts.join("\n")
                 }
             }
@@ -376,12 +378,29 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        spacing: 8
+                        spacing: 4
+
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.topMargin: 10
+                            text: qsTr("First file")
+                            color: theme.colors.red
+                            font.bold: true
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideMiddle
+                            text: backend.leftName
+                            color: theme.foreground
+                        }
 
                         Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.margins: 12
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
 
                             Image {
                                 id: leftImage
@@ -420,12 +439,29 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        spacing: 8
+                        spacing: 4
+
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.topMargin: 10
+                            text: qsTr("Second file")
+                            color: theme.colors.green
+                            font.bold: true
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideMiddle
+                            text: backend.rightName
+                            color: theme.foreground
+                        }
 
                         Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.margins: 12
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
 
                             Image {
                                 id: rightImage
