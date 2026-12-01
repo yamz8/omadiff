@@ -8,7 +8,7 @@ Choose a file for each side, or start it with the two paths (`omadiff morning.tx
 
 A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
 
-Pictures open on Highlight: a box around the difference, and the pixels inside stay readable. The bar under the pictures switches the view. Changes only hides everything that matches. Wipe slides a split with Left and Right.
+Pictures open on Highlight: a box around the difference, and the pixels inside stay readable. The size stays under each picture, and the icons on that line switch the view. Changes only hides everything that matches. Wipe slides a split with Left and Right.
 
 ![Two pictures, with the pixels that differ marked](screenshot-images.png)
 

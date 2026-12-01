@@ -102,21 +102,12 @@ ApplicationWindow {
         lines.positionViewAtIndex(row, ListView.Center)
     }
 
-    function imageSizeText() {
+    function formatImageSize(w, h) {
         const _ = translator.language
-        function one(w, h) {
-            if (w <= 0)
-                return ""
-            return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
-                    + Number(h).toLocaleString(Qt.locale(), "f", 0)
-        }
-        const left = one(backend.leftImageWidth, backend.leftImageHeight)
-        const right = one(backend.rightImageWidth, backend.rightImageHeight)
-        if (!left)
-            return right
-        if (!right || left === right)
-            return left
-        return left + "  ·  " + right
+        if (w <= 0)
+            return ""
+        return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
+                + Number(h).toLocaleString(Qt.locale(), "f", 0)
     }
 
     function fileProblem(code) {
@@ -718,79 +709,99 @@ ApplicationWindow {
                     }
                 }
 
-                // Accent, not a fixed blue: a light theme or another accent still
-                // has a bar you can read. The size stays on this line; the icons
-                // are the view menu, so it is not only in the ? overlay.
-                Rectangle {
-                    id: viewBar
-                    objectName: "viewBar"
+                // The size stays under its picture. The icons sit on that same line,
+                // and only they take the accent, so the size still reads as it did.
+                Item {
                     visible: backend.imageMode
                     z: 2
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: win.viewBarHeight
-                    color: theme.accent
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 8
-                        spacing: 4
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 8
 
                         Label {
                             objectName: "imageSize"
                             Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignVCenter
-                            elide: Text.ElideRight
-                            color: theme.accentForeground
-                            text: win.imageSizeText()
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideMiddle
+                            color: win.secondary
+                            text: win.formatImageSize(backend.leftImageWidth, backend.leftImageHeight)
                         }
 
-                        Repeater {
-                            model: {
-                                const images = backend.imageMode
-                                const _ = translator.language
-                                return images ? win.viewChoices() : []
-                            }
-                            delegate: Item {
-                                id: viewButton
-                                required property var modelData
-                                objectName: "view-" + modelData.id
-                                Layout.preferredWidth: 40
-                                Layout.preferredHeight: 30
-                                Layout.alignment: Qt.AlignVCenter
-                                readonly property bool current: win.imageView === modelData.id
-                                readonly property bool usable: (modelData.id !== "wipe" && modelData.id !== "patch") || backend.sameImageSize
-                                opacity: usable ? 1 : 0.38
+                        Rectangle {
+                            id: viewBar
+                            objectName: "viewBar"
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.preferredHeight: 32
+                            implicitWidth: viewIcons.implicitWidth + 8
+                            radius: Math.min(4, theme.radius)
+                            color: theme.accent
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    radius: Math.min(4, theme.radius)
-                                    visible: viewButton.current
-                                    color: theme.background
+                            Row {
+                                id: viewIcons
+                                anchors.centerIn: parent
+                                spacing: 0
+
+                                Repeater {
+                                    model: {
+                                        const images = backend.imageMode
+                                        const _ = translator.language
+                                        return images ? win.viewChoices() : []
+                                    }
+                                    delegate: Item {
+                                        id: viewButton
+                                        required property var modelData
+                                        objectName: "view-" + modelData.id
+                                        width: 40
+                                        height: 30
+                                        readonly property bool current: win.imageView === modelData.id
+                                        readonly property bool usable: (modelData.id !== "wipe" && modelData.id !== "patch") || backend.sameImageSize
+                                        opacity: usable ? 1 : 0.38
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: 2
+                                            radius: Math.min(4, theme.radius)
+                                            visible: viewButton.current
+                                            color: theme.background
+                                        }
+                                        ViewGlyph {
+                                            anchors.centerIn: parent
+                                            kind: viewButton.modelData.id
+                                            ink: viewButton.current ? theme.accent : theme.accentForeground
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: viewButton.usable
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: win.applyView(viewButton.modelData.id)
+                                        }
+                                        HoverHandler { id: viewHover }
+                                        ToolTip {
+                                            visible: viewHover.hovered
+                                            text: viewButton.modelData.name
+                                            delay: 400
+                                        }
+                                        Accessible.name: viewButton.modelData.name
+                                        Accessible.role: Accessible.Button
+                                    }
                                 }
-                                ViewGlyph {
-                                    anchors.centerIn: parent
-                                    kind: viewButton.modelData.id
-                                    ink: viewButton.current ? theme.accent : theme.accentForeground
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: viewButton.usable
-                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: win.applyView(viewButton.modelData.id)
-                                }
-                                HoverHandler { id: viewHover }
-                                ToolTip {
-                                    visible: viewHover.hovered
-                                    text: viewButton.modelData.name
-                                    delay: 400
-                                }
-                                Accessible.name: viewButton.modelData.name
-                                Accessible.role: Accessible.Button
                             }
+                        }
+
+                        Label {
+                            objectName: "imageSizeRight"
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideMiddle
+                            color: win.secondary
+                            text: win.formatImageSize(backend.rightImageWidth, backend.rightImageHeight)
                         }
                     }
                 }
