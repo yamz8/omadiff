@@ -59,6 +59,7 @@ ApplicationWindow {
             return [
                 { id: "patch", name: qsTr("Patch"), detail: qsTr("One picture. The bright patch is the difference. Space switches file.") },
                 { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both pictures, with the difference marked.") },
+                { id: "highlight", name: qsTr("Highlight"), detail: qsTr("A box around the difference. The pixels inside stay readable.") },
                 { id: "changes", name: qsTr("Changes only"), detail: qsTr("Everything that matches is hidden.") },
                 { id: "wipe", name: qsTr("Wipe"), detail: qsTr("Slide the split with Left and Right.") }
             ]
@@ -74,7 +75,8 @@ ApplicationWindow {
             if ((id === "wipe" || id === "patch") && !backend.sameImageSize)
                 id = "beside"
             win.imageView = id
-            backend.setImageStyle(id === "changes" ? "changes" : (id === "wipe" ? "plain" : "patch"))
+            const style = id === "changes" ? "changes" : (id === "wipe" ? "plain" : (id === "highlight" ? "mark" : "patch"))
+            backend.setImageStyle(style)
         } else {
             win.textView = id
         }
@@ -382,6 +384,8 @@ ApplicationWindow {
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
                     if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0 && win.imageView === "patch")
                         parts.push(qsTr("The bright patch is where they differ."))
+                    if (backend.imageMode && win.imageView === "highlight")
+                        parts.push(qsTr("A box marks where they differ."))
                     if (backend.imageMode && win.imageView === "changes")
                         parts.push(qsTr("Only the pixels that differ are shown."))
                     if (backend.imageMode && win.imageView === "wipe")
@@ -540,7 +544,7 @@ ApplicationWindow {
                     id: pictures
                     objectName: "pictures"
                     anchors.fill: parent
-                    visible: backend.imageMode && (win.imageView === "beside" || win.imageView === "changes" || !backend.sameImageSize)
+                    visible: backend.imageMode && (win.imageView === "beside" || win.imageView === "changes" || win.imageView === "highlight" || !backend.sameImageSize)
                     spacing: 0
 
                     ColumnLayout {

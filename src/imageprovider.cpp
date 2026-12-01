@@ -3,8 +3,67 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <vector>
 
 namespace {
+
+// Boxes around clusters of changed pixels, padded so the stroke sits outside
+// the pixels and a label inside the box stays readable.
+std::vector<QRect> markBoxes(const QImage &mask) {
+    const int width = mask.width();
+    const int height = mask.height();
+    std::vector<int> seen(width * height, 0);
+    std::vector<QPoint> stack;
+    std::vector<QRect> boxes;
+    for (int y = 0; y < height; ++y) {
+        const uchar *row = mask.constScanLine(y);
+        for (int x = 0; x < width; ++x) {
+            if (!row[x] || seen[y * width + x])
+                continue;
+            int x0 = x, y0 = y, x1 = x, y1 = y;
+            stack.clear();
+            stack.emplace_back(x, y);
+            seen[y * width + x] = 1;
+            while (!stack.empty()) {
+                const QPoint p = stack.back();
+                stack.pop_back();
+                x0 = std::min(x0, p.x());
+                y0 = std::min(y0, p.y());
+                x1 = std::max(x1, p.x());
+                y1 = std::max(y1, p.y());
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int nx = p.x() + dx;
+                        const int ny = p.y() + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+                            continue;
+                        if (!mask.constScanLine(ny)[nx] || seen[ny * width + nx])
+                            continue;
+                        seen[ny * width + nx] = 1;
+                        stack.emplace_back(nx, ny);
+                    }
+                }
+            }
+            boxes.emplace_back(QPoint(x0, y0), QPoint(x1, y1));
+        }
+    }
+    // A word is several letter-sized blobs. Join any boxes that nearly touch.
+    bool merged = true;
+    while (merged) {
+        merged = false;
+        for (size_t i = 0; i < boxes.size() && !merged; ++i) {
+            for (size_t j = i + 1; j < boxes.size(); ++j) {
+                if (!boxes[i].adjusted(-16, -16, 16, 16).intersects(boxes[j]))
+                    continue;
+                boxes[i] = boxes[i].united(boxes[j]);
+                boxes.erase(boxes.begin() + j);
+                merged = true;
+                break;
+            }
+        }
+    }
+    return boxes;
+}
 
 QColor lifted(const QColor &color) {
     return QColor::fromRgbF(std::min(1.0, color.redF() + 0.07), std::min(1.0, color.greenF() + 0.07),
@@ -81,6 +140,42 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
 
     if (mask.size() != photo.size() || style == QLatin1String("plain"))
         return frame;
+
+    if (style == QLatin1String("mark")) {
+        // A box around the change, not a fill on top of it. The pixels inside
+        // stay as they were opened, so a changed label can still be read.
+        const std::vector<QRect> boxes = markBoxes(mask);
+        if (!boxes.empty()) {
+            for (int y = 0; y < frame.height(); ++y) {
+                auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+                for (int x = 0; x < frame.width(); ++x) {
+                    bool inside = false;
+                    for (const QRect &box : boxes) {
+                        if (box.adjusted(-10, -10, 10, 10).contains(x, y)) {
+                            inside = true;
+                            break;
+                        }
+                    }
+                    if (inside)
+                        continue;
+                    const QRgb pixel = line[x];
+                    line[x] = qRgb((qRed(pixel) * 90 + background.red() * 165) / 255,
+                                   (qGreen(pixel) * 90 + background.green() * 165) / 255,
+                                   (qBlue(pixel) * 90 + background.blue() * 165) / 255);
+                }
+            }
+            QPainter boxPainter(&frame);
+            for (const QRect &box : boxes) {
+                const QRect outline = box.adjusted(-8, -8, 8, 8).intersected(frame.rect().adjusted(2, 2, -3, -3));
+                boxPainter.setBrush(Qt::NoBrush);
+                boxPainter.setPen(QPen(Qt::black, 5));
+                boxPainter.drawRect(outline);
+                boxPainter.setPen(QPen(Qt::white, 2));
+                boxPainter.drawRect(outline);
+            }
+        }
+        return frame;
+    }
 
     if (style == QLatin1String("changes")) {
         // Hide every pixel that matches, so a similar pair is empty except the change.
