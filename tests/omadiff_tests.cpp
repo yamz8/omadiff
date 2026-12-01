@@ -455,6 +455,19 @@ private slots:
         QVERIFY(!backend.imageMode());
     }
 
+    void namesWalkUpUntilTheyDiffer() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("omacad/docs"));
+        QVERIFY(QDir(dir.path()).mkpath("omacad-edits/docs"));
+        QVERIFY(write(dir.filePath("omacad/docs/screenshot.png"), "a\n"));
+        QVERIFY(write(dir.filePath("omacad-edits/docs/screenshot.png"), "b\n"));
+        Backend backend;
+        backend.openPath(0, dir.filePath("omacad/docs/screenshot.png"));
+        backend.openPath(1, dir.filePath("omacad-edits/docs/screenshot.png"));
+        QCOMPARE(backend.leftName(), QString("omacad/docs/screenshot.png"));
+        QCOMPARE(backend.rightName(), QString("omacad-edits/docs/screenshot.png"));
+    }
+
     void nextChangeWalksTheDifferences() {
         Backend backend;
         QTemporaryDir dir;

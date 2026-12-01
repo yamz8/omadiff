@@ -464,12 +464,6 @@ ApplicationWindow {
                         font.bold: true
                     }
                     Label {
-                        objectName: "shownFile"
-                        Layout.alignment: Qt.AlignHCenter
-                        text: win.showSecond ? backend.rightName : backend.leftName
-                        color: theme.foreground
-                    }
-                    Label {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Space shows the other file.")
                         color: win.secondary
@@ -552,22 +546,6 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         spacing: 4
 
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: 10
-                            text: qsTr("First file")
-                            color: theme.colors.red
-                            font.bold: true
-                        }
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideMiddle
-                            text: backend.leftName
-                            color: theme.foreground
-                        }
-
                         Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -612,22 +590,6 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         spacing: 4
-
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: 10
-                            text: qsTr("Second file")
-                            color: theme.colors.green
-                            font.bold: true
-                        }
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideMiddle
-                            text: backend.rightName
-                            color: theme.foreground
-                        }
 
                         Item {
                             Layout.fillWidth: true

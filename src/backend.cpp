@@ -180,12 +180,27 @@ QString Backend::sideName(const QString &path, const QString &other) const {
     if (path.isEmpty())
         return {};
     const QFileInfo info(path);
-    if (!other.isEmpty() && info.fileName() == QFileInfo(other).fileName()) {
-        const QString parent = info.dir().dirName();
-        if (!parent.isEmpty())
-            return parent + QLatin1Char('/') + info.fileName();
+    const QString file = info.fileName();
+    if (other.isEmpty() || QFileInfo(other).fileName() != file)
+        return file;
+
+    // One parent is not always enough: both of these are docs/screenshot.png.
+    // Keep walking up until the two labels are not the same string.
+    QDir leftDir = info.absoluteDir();
+    QDir rightDir = QFileInfo(other).absoluteDir();
+    QString left = file;
+    QString right = file;
+    for (int i = 0; i < 8 && left == right; ++i) {
+        const QString leftPart = leftDir.dirName();
+        const QString rightPart = rightDir.dirName();
+        if (leftPart.isEmpty() && rightPart.isEmpty())
+            break;
+        left = leftPart + QLatin1Char('/') + left;
+        right = rightPart + QLatin1Char('/') + right;
+        if (!leftDir.cdUp() || !rightDir.cdUp())
+            break;
     }
-    return info.fileName();
+    return left;
 }
 
 void Backend::openPath(int side, const QString &path) {
