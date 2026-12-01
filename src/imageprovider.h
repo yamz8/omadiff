@@ -17,7 +17,8 @@ public:
     void clear();
     // Returns whether the tint changed, so the window can reload the pictures.
     bool setTints(const QColor &left, const QColor &right, const QColor &background);
-    // "patch" tints the difference, "changes" hides what matches, "plain" is the picture alone.
+    // "mark" boxes the difference, "patch" tints it, "changes" hides what matches,
+    // "plain" is the picture alone. Pictures open on "mark".
     bool setStyle(const QString &style);
 
 private:
@@ -31,7 +32,7 @@ private:
     QColor m_leftTint = QColor("#f7768e");
     QColor m_rightTint = QColor("#9ece6a");
     QColor m_background = QColor("#0e0e10");
-    QString m_style = QStringLiteral("patch");
+    QString m_style = QStringLiteral("mark");
     QImage m_cachedLeft;
     QImage m_cachedRight;
     bool m_cacheValid = false;
