@@ -722,10 +722,6 @@ private slots:
         QTest::keyClick(window, Qt::Key_Down);
         QTRY_COMPARE(lines->property("currentIndex").toInt(), 2);
 
-        auto *bar = item(window->contentItem(), "viewBar");
-        QVERIFY(bar);
-        QVERIFY(!bar->isVisible());
-
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
@@ -776,24 +772,9 @@ private slots:
         QVERIFY(status);
         QTRY_VERIFY(status->property("text").toString().contains(QString("pixel")));
         QCOMPARE(window->property("imageView").toString(), QString("highlight"));
-        auto *bar = item(window->contentItem(), "viewBar");
-        QVERIFY(bar);
-        QVERIFY(bar->isVisible());
-        QCOMPARE(bar->property("color").value<QColor>(), theme.accent());
-        auto *size = item(window->contentItem(), "imageSize");
-        QVERIFY(size);
-        QTRY_VERIFY(size->property("text").toString().contains(QString("32")));
         auto *picture = item(window->contentItem(), "leftImage");
         QVERIFY(picture);
         QTRY_COMPARE(picture->property("status").toInt(), 1);
-
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
-        auto *changes = item(window->contentItem(), "view-changes");
-        QVERIFY(changes);
-        const QPoint pos = changes->mapToScene(QPointF(changes->width() / 2, changes->height() / 2)).toPoint();
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pos);
-        QTRY_COMPARE(window->property("imageView").toString(), QString("changes"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -33,8 +33,6 @@ ApplicationWindow {
     // readable. Space still flips the file under the patch view.
     property bool showSecond: false
     property string imageView: "highlight"
-    // The view bar replaces the resolution line under the pictures.
-    readonly property int viewBarHeight: Math.max(36, theme.textSize + 22)
     property string textView: "beside"
     property int viewCursor: 0
     property real wipe: 0.5
@@ -100,23 +98,6 @@ ApplicationWindow {
             return
         lines.currentIndex = row
         lines.positionViewAtIndex(row, ListView.Center)
-    }
-
-    function imageSizeText() {
-        const _ = translator.language
-        function one(w, h) {
-            if (w <= 0)
-                return ""
-            return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
-                    + Number(h).toLocaleString(Qt.locale(), "f", 0)
-        }
-        const left = one(backend.leftImageWidth, backend.leftImageHeight)
-        const right = one(backend.rightImageWidth, backend.rightImageHeight)
-        if (!left)
-            return right
-        if (!right || left === right)
-            return left
-        return left + "  ·  " + right
     }
 
     function fileProblem(code) {
@@ -477,7 +458,6 @@ ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.bottomMargin: win.viewBarHeight
                     visible: backend.imageMode && backend.sameImageSize && win.imageView === "patch"
                     spacing: 6
 
@@ -518,7 +498,6 @@ ApplicationWindow {
                     objectName: "wipe"
                     anchors.fill: parent
                     anchors.margins: 24
-                    anchors.bottomMargin: 24 + win.viewBarHeight
                     visible: backend.imageMode && backend.sameImageSize && win.imageView === "wipe"
 
                     Image {
@@ -564,7 +543,6 @@ ApplicationWindow {
                     id: pictures
                     objectName: "pictures"
                     anchors.fill: parent
-                    anchors.bottomMargin: win.viewBarHeight
                     visible: backend.imageMode && (win.imageView === "beside" || win.imageView === "changes" || win.imageView === "highlight" || !backend.sameImageSize)
                     spacing: 0
 
@@ -588,6 +566,20 @@ ApplicationWindow {
                                 cache: false
                                 smooth: true
                                 source: backend.imageMode ? "image://omadiff/left/" + backend.imageRevision : ""
+                            }
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.bottomMargin: 8
+                            color: win.secondary
+                            text: {
+                                const _ = translator.language
+                                const w = backend.leftImageWidth
+                                const h = backend.leftImageHeight
+                                if (w <= 0)
+                                    return ""
+                                return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
+                                        + Number(h).toLocaleString(Qt.locale(), "f", 0)
                             }
                         }
                     }
@@ -619,6 +611,20 @@ ApplicationWindow {
                                 cache: false
                                 smooth: true
                                 source: backend.imageMode ? "image://omadiff/right/" + backend.imageRevision : ""
+                            }
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.bottomMargin: 8
+                            color: win.secondary
+                            text: {
+                                const _ = translator.language
+                                const w = backend.rightImageWidth
+                                const h = backend.rightImageHeight
+                                if (w <= 0)
+                                    return ""
+                                return Number(w).toLocaleString(Qt.locale(), "f", 0) + " × "
+                                        + Number(h).toLocaleString(Qt.locale(), "f", 0)
                             }
                         }
                     }
@@ -718,180 +724,6 @@ ApplicationWindow {
                     }
                 }
 
-                // Accent, not a fixed blue: a light theme or another accent still
-                // has a bar you can read. The size stays on this line; the icons
-                // are the view menu, so it is not only in the ? overlay.
-                Rectangle {
-                    id: viewBar
-                    objectName: "viewBar"
-                    visible: backend.imageMode
-                    z: 2
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: win.viewBarHeight
-                    color: theme.accent
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 8
-                        spacing: 4
-
-                        Label {
-                            objectName: "imageSize"
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignVCenter
-                            elide: Text.ElideRight
-                            color: theme.accentForeground
-                            text: win.imageSizeText()
-                        }
-
-                        Repeater {
-                            model: {
-                                const images = backend.imageMode
-                                const _ = translator.language
-                                return images ? win.viewChoices() : []
-                            }
-                            delegate: Item {
-                                id: viewButton
-                                required property var modelData
-                                objectName: "view-" + modelData.id
-                                Layout.preferredWidth: 40
-                                Layout.preferredHeight: 30
-                                Layout.alignment: Qt.AlignVCenter
-                                readonly property bool current: win.imageView === modelData.id
-                                readonly property bool usable: (modelData.id !== "wipe" && modelData.id !== "patch") || backend.sameImageSize
-                                opacity: usable ? 1 : 0.38
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    radius: Math.min(4, theme.radius)
-                                    visible: viewButton.current
-                                    color: theme.background
-                                }
-                                ViewGlyph {
-                                    anchors.centerIn: parent
-                                    kind: viewButton.modelData.id
-                                    ink: viewButton.current ? theme.accent : theme.accentForeground
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: viewButton.usable
-                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: win.applyView(viewButton.modelData.id)
-                                }
-                                HoverHandler { id: viewHover }
-                                ToolTip {
-                                    visible: viewHover.hovered
-                                    text: viewButton.modelData.name
-                                    delay: 400
-                                }
-                                Accessible.name: viewButton.modelData.name
-                                Accessible.role: Accessible.Button
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    component ViewGlyph: Item {
-        id: glyph
-        required property string kind
-        property color ink: theme.accentForeground
-        width: 18
-        height: 16
-
-        // Two panes.
-        Row {
-            anchors.centerIn: parent
-            spacing: 2
-            visible: glyph.kind === "beside"
-            Rectangle { width: 7; height: 14; color: "transparent"; border.color: glyph.ink; border.width: 1; radius: 1 }
-            Rectangle { width: 7; height: 14; color: "transparent"; border.color: glyph.ink; border.width: 1; radius: 1 }
-        }
-
-        // A frame, and a box around the change.
-        Item {
-            anchors.fill: parent
-            visible: glyph.kind === "highlight"
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 1
-                color: "transparent"
-                border.color: glyph.ink
-                border.width: 1
-                radius: 1
-            }
-            Rectangle {
-                anchors.centerIn: parent
-                width: 9
-                height: 7
-                color: "transparent"
-                border.color: glyph.ink
-                border.width: 1
-            }
-        }
-
-        // One picture, with the bright patch in the corner.
-        Item {
-            anchors.fill: parent
-            visible: glyph.kind === "patch"
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 1
-                color: "transparent"
-                border.color: glyph.ink
-                border.width: 1
-                radius: 1
-            }
-            Rectangle {
-                x: 9
-                y: 8
-                width: 6
-                height: 5
-                radius: 1
-                color: glyph.ink
-            }
-        }
-
-        // Only the differing blocks remain.
-        Item {
-            anchors.fill: parent
-            visible: glyph.kind === "changes"
-            Rectangle { x: 2; y: 2; width: 6; height: 4; radius: 1; color: glyph.ink }
-            Rectangle { x: 10; y: 7; width: 6; height: 4; radius: 1; color: glyph.ink }
-            Rectangle { x: 3; y: 11; width: 5; height: 3; radius: 1; color: glyph.ink }
-        }
-
-        // A split, the first file on the left of it.
-        Item {
-            anchors.fill: parent
-            visible: glyph.kind === "wipe"
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 1
-                color: "transparent"
-                border.color: glyph.ink
-                border.width: 1
-                radius: 1
-            }
-            Rectangle {
-                x: 2
-                y: 2
-                width: 7
-                height: 12
-                color: glyph.ink
-            }
-            Rectangle {
-                x: 8
-                y: 2
-                width: 1
-                height: 12
-                color: glyph.ink
             }
         }
     }
