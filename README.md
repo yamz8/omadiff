@@ -1,6 +1,8 @@
 # Omadiff
 
-![Two photographs side by side, with a box around the one worker missing from the second](screenshot-images.png)
+![Two copies of a crowded painting side by side, with a box around each of the five places they differ](screenshot-images.png)
+
+Bruegel's *Children's Games*, and a copy with five small changes.
 
 Show the difference between two files, pictures or text, side by side.
 
