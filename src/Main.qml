@@ -34,6 +34,8 @@ ApplicationWindow {
     property string imageView: "highlight"
     // Which difference the pictures are zoomed in on, or -1 for all of both.
     property int zoomBox: -1
+    // Which half the pointer is over, for a paste when both sides are taken.
+    property int hoverSide: 1
     readonly property string textView: backend.rows.changesOnly ? "changes" : "beside"
     property real wipe: 0.5
 
@@ -49,7 +51,7 @@ ApplicationWindow {
         else if (backend.imageMode && win.imageView === "wipe")
             win.wipe = win.wipe < 0.5 ? 0.75 : 0.25
         else if (backend.imageMode)
-            win.zoomBox = win.zoomBox + 1 < backend.imageBoxes.length ? win.zoomBox + 1 : -1
+            { win.zoomBox = win.zoomBox + 1 < backend.imageBoxes.length ? win.zoomBox + 1 : -1; pictures.manual = false }
         else
             backend.nextChange(lines.currentIndex)
     }
@@ -109,6 +111,7 @@ ApplicationWindow {
                 backend.previousChange(lines.currentIndex)
         } else if (win.imageView !== "wipe" && backend.imageBoxes.length > 0) {
             win.zoomBox = Math.max(0, Math.min(backend.imageBoxes.length - 1, win.zoomBox + by))
+            pictures.manual = false
         }
     }
 
@@ -167,7 +170,20 @@ ApplicationWindow {
     Shortcut { sequence: "B"; enabled: !win.typing; onActivated: win.cycleView() }
     Shortcut { sequence: "Left"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.max(0.02, win.wipe - 0.04) }
     Shortcut { sequence: "Right"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.min(0.98, win.wipe + 0.04) }
-    Shortcut { sequence: "Escape"; enabled: !win.typing && win.zoomBox >= 0; onActivated: win.zoomBox = -1 }
+    Shortcut {
+        sequence: "Escape"
+        enabled: !win.typing && (win.zoomBox >= 0 || pictures.manual)
+        onActivated: { win.zoomBox = -1; pictures.manual = false }
+    }
+    Shortcut {
+        sequence: "Ctrl+V"
+        enabled: !win.typing
+        onActivated: backend.paste(!backend.leftPath ? 0 : (!backend.rightPath ? 1 : win.hoverSide))
+    }
+    Shortcut { sequence: "Ctrl+C"; enabled: !win.typing && !backend.imageMode && lines.count > 0; onActivated: backend.copyRow(lines.currentIndex) }
+    Shortcut { sequence: "Ctrl+S"; enabled: !win.typing && backend.imageMode; onActivated: backend.saveMarked() }
+    Shortcut { sequence: "W"; enabled: !win.typing && !backend.imageMode; onActivated: backend.toggleIgnoreWhitespace() }
+    Shortcut { sequence: "T"; enabled: !win.typing && backend.imageMode && backend.sameImageSize; onActivated: backend.cycleTolerance() }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.reload() }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: win.step(1) }
     Shortcut { sequence: "P"; enabled: !win.typing; onActivated: win.step(-1) }
@@ -437,7 +453,23 @@ ApplicationWindow {
                     const cut = backend.cutOff
                     const ready = backend.ready
                     const frame = backend.firstFrame
+                    const flash = backend.flash
+                    const about = backend.flashDetail
                     let parts = []
+                    if (flash === "copied")
+                        parts.push(qsTr("Copied"))
+                    else if (flash === "saved")
+                        parts.push(qsTr("Saved %1").arg(about))
+                    else if (flash === "saveFailed")
+                        parts.push(qsTr("Could not save %1").arg(about))
+                    else if (flash === "clipboardEmpty")
+                        parts.push(qsTr("Nothing on the clipboard to compare"))
+                    if (ready && !backend.imageMode && backend.ignoreWhitespace)
+                        parts.push(qsTr("Changes in spacing are ignored"))
+                    if (ready && backend.imageMode && backend.sameImageSize && backend.tolerance === 0)
+                        parts.push(qsTr("Exact: every changed pixel counts"))
+                    else if (ready && backend.imageMode && backend.sameImageSize && backend.tolerance > 24)
+                        parts.push(qsTr("Loose: small shifts in colour are ignored"))
                     if (ready && frame)
                         parts.push(qsTr("Showing the first frame."))
                     if (ready && leftNl && rightNl)
@@ -595,9 +627,14 @@ ApplicationWindow {
                     // differences and stay put when the window is resized.
                     readonly property var box: win.zoomBox >= 0 && win.zoomBox < backend.imageBoxes.length
                                                ? backend.imageBoxes[win.zoomBox] : null
-                    property real focusX: box ? box.x + box.width / 2 : 0.5
-                    property real focusY: box ? box.y + box.height / 2 : 0.5
-                    property real magnify: {
+                    // The scroll wheel and a drag take the view over from
+                    // there, until N, P or Escape hand it back.
+                    property bool manual: false
+                    property bool dragging: false
+                    property real manX: 0.5
+                    property real manY: 0.5
+                    property real manZoom: 1
+                    readonly property real boxZoom: {
                         const scale = fit(leftFrame.width, leftFrame.height)
                         if (!box || scale <= 0)
                             return 1
@@ -608,9 +645,70 @@ ApplicationWindow {
                                                 leftFrame.height / (3 * box.height * backend.leftImageHeight))
                         return Math.max(1, Math.min(wanted, 4) / scale)
                     }
-                    Behavior on focusX { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                    Behavior on focusY { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                    Behavior on magnify { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    // By hand, a pixel can grow to eight.
+                    readonly property real maxZoom: {
+                        const scale = fit(leftFrame.width, leftFrame.height)
+                        return scale > 0 ? Math.max(1, 8 / scale) : 1
+                    }
+                    property real focusX: manual ? manX : (box ? box.x + box.width / 2 : 0.5)
+                    property real focusY: manual ? manY : (box ? box.y + box.height / 2 : 0.5)
+                    property real magnify: manual ? manZoom : boxZoom
+
+                    function takeOver() {
+                        if (manual)
+                            return
+                        manX = focusX
+                        manY = focusY
+                        manZoom = magnify
+                        manual = true
+                    }
+
+                    // Zooms about the pointer: the pixel under it stays put.
+                    function zoomAt(frame, x, y, factor) {
+                        takeOver()
+                        const scale = fit(frame.width, frame.height)
+                        const zoom = Math.max(1, Math.min(maxZoom, manZoom * factor))
+                        const before = backend.leftImageWidth * scale * manZoom
+                        const after = backend.leftImageWidth * scale * zoom
+                        const beforeH = backend.leftImageHeight * scale * manZoom
+                        const afterH = backend.leftImageHeight * scale * zoom
+                        if (before <= 0 || beforeH <= 0)
+                            return
+                        const underX = manX + (x - frame.width / 2) / before
+                        const underY = manY + (y - frame.height / 2) / beforeH
+                        manZoom = zoom
+                        manX = zoom <= 1 ? 0.5 : Math.max(0, Math.min(1, underX - (x - frame.width / 2) / after))
+                        manY = zoom <= 1 ? 0.5 : Math.max(0, Math.min(1, underY - (y - frame.height / 2) / afterH))
+                    }
+
+                    function panBy(frame, dx, dy) {
+                        if (magnify <= 1)
+                            return
+                        takeOver()
+                        const scale = fit(frame.width, frame.height) * manZoom
+                        manX = Math.max(0, Math.min(1, manX - dx / (backend.leftImageWidth * scale)))
+                        manY = Math.max(0, Math.min(1, manY - dy / (backend.leftImageHeight * scale)))
+                    }
+
+                    // The difference under a point of the frame, or -1.
+                    function boxAt(frame, x, y) {
+                        const scale = fit(frame.width, frame.height) * magnify
+                        if (scale <= 0)
+                            return -1
+                        const atX = focusX + (x - frame.width / 2) / (backend.leftImageWidth * scale)
+                        const atY = focusY + (y - frame.height / 2) / (backend.leftImageHeight * scale)
+                        const pad = 0.01
+                        for (let i = 0; i < backend.imageBoxes.length; ++i) {
+                            const b = backend.imageBoxes[i]
+                            if (atX >= b.x - pad && atX <= b.x + b.width + pad && atY >= b.y - pad && atY <= b.y + b.height + pad)
+                                return i
+                        }
+                        return -1
+                    }
+                    // A drag follows the hand exactly; everything else glides.
+                    Behavior on focusX { enabled: !pictures.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on focusY { enabled: !pictures.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on magnify { enabled: !pictures.dragging; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -640,6 +738,7 @@ ApplicationWindow {
                                 smooth: pictures.fit(parent.width, parent.height) * pictures.magnify < 2
                                 source: backend.imageMode ? "image://omadiff/left/" + backend.imageRevision : ""
                             }
+                            PictureMouse {}
                         }
                         Label {
                             Layout.alignment: Qt.AlignHCenter
@@ -692,6 +791,7 @@ ApplicationWindow {
                                 smooth: pictures.fit(parent.width, parent.height) * pictures.magnify < 2
                                 source: backend.imageMode ? "image://omadiff/right/" + backend.imageRevision : ""
                             }
+                            PictureMouse {}
                         }
                         Label {
                             Layout.alignment: Qt.AlignHCenter
@@ -780,6 +880,11 @@ ApplicationWindow {
                                 color: row.ListView.isCurrentItem ? theme.accent : "transparent"
                             }
 
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: lines.currentIndex = row.index
+                            }
+
                             Row {
                                 anchors.fill: parent
                                 spacing: 0
@@ -821,6 +926,10 @@ ApplicationWindow {
 
         // A file dragged in lands on the half it is dropped on, and two
         // dropped together take both sides.
+        HoverHandler {
+            onPointChanged: win.hoverSide = dropZone.sideAt(point.position.x)
+        }
+
         DropArea {
             id: dropZone
             objectName: "dropZone"
@@ -854,6 +963,42 @@ ApplicationWindow {
                 border.color: theme.accent
                 border.width: 2
             }
+        }
+    }
+
+    // Scroll to zoom, drag to move, click a difference to go to it.
+    component PictureMouse: MouseArea {
+        anchors.fill: parent
+        enabled: backend.sameImageSize
+        property real lastX: 0
+        property real lastY: 0
+        property bool moved: false
+        cursorShape: pictures.magnify > 1 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
+        onPressed: function(mouse) { lastX = mouse.x; lastY = mouse.y; moved = false }
+        onPositionChanged: function(mouse) {
+            if (!pressed)
+                return
+            if (!moved && Math.abs(mouse.x - lastX) + Math.abs(mouse.y - lastY) < 4)
+                return
+            moved = true
+            pictures.dragging = true
+            pictures.panBy(parent, mouse.x - lastX, mouse.y - lastY)
+            lastX = mouse.x
+            lastY = mouse.y
+        }
+        onReleased: function(mouse) {
+            pictures.dragging = false
+            if (moved)
+                return
+            const hit = pictures.boxAt(parent, mouse.x, mouse.y)
+            if (hit >= 0) {
+                win.zoomBox = hit
+                pictures.manual = false
+            }
+        }
+        onCanceled: pictures.dragging = false
+        onWheel: function(wheel) {
+            pictures.zoomAt(parent, wheel.x, wheel.y, Math.pow(1.2, wheel.angleDelta.y / 120))
         }
     }
 
@@ -1029,6 +1174,12 @@ ApplicationWindow {
                     { keys: "Left / Right", action: qsTr("Move the wipe") },
                     { keys: "Down", action: qsTr("Move down a line") },
                     { keys: "Up", action: qsTr("Move up a line") },
+                    { keys: "Scroll / Drag", action: qsTr("Zoom and move a picture") },
+                    { keys: "T", action: qsTr("How different a pixel must be") },
+                    { keys: "W", action: qsTr("Ignore changes in spacing") },
+                    { keys: "Ctrl+V", action: qsTr("Paste a file, picture or text") },
+                    { keys: "Ctrl+C", action: qsTr("Copy the difference") },
+                    { keys: "Ctrl+S", action: qsTr("Save the marked pictures") },
                     { keys: "S", action: qsTr("Swap the files") },
                     { keys: "R", action: qsTr("Reload the files") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },

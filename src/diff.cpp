@@ -212,7 +212,7 @@ QList<DiffSpan> marksFor(const QString &text, bool whole) {
 // Intra-line marks for one changed pair. A line that is huge, or that changed
 // in every token, is marked as a whole so the row still shows what moved.
 void markChange(const QString &left, const QString &right, QList<DiffSpan> *leftMarks,
-                QList<DiffSpan> *rightMarks) {
+                QList<DiffSpan> *rightMarks, bool ignoreWhitespace) {
     const QList<Token> leftTokens = tokensOf(left);
     const QList<Token> rightTokens = tokensOf(right);
     if (leftTokens.size() > 400 || rightTokens.size() > 400 || left.size() > kMaxColumns
@@ -225,20 +225,27 @@ void markChange(const QString &left, const QString &right, QList<DiffSpan> *left
     QStringList leftText, rightText;
     leftText.reserve(leftTokens.size());
     rightText.reserve(rightTokens.size());
+    // Ignoring whitespace, a token is compared without its spaces, so "a  =  b"
+    // and "a = b" are the same three tokens.
     for (const Token &token : leftTokens)
-        leftText.append(left.mid(token.start, token.length));
+        leftText.append(ignoreWhitespace ? left.mid(token.start, token.length).simplified()
+                                         : left.mid(token.start, token.length));
     for (const Token &token : rightTokens)
-        rightText.append(right.mid(token.start, token.length));
+        rightText.append(ignoreWhitespace ? right.mid(token.start, token.length).simplified()
+                                          : right.mid(token.start, token.length));
 
     QList<Edit> edits;
     diffRange(leftText, 0, leftText.size(), rightText, 0, rightText.size(), &edits, 0);
 
-    auto collect = [](const QList<Edit> &edits, Edit::Op op, const QList<Token> &tokens) {
+    auto collect = [](const QList<Edit> &edits, Edit::Op op, const QList<Token> &tokens, const QStringList &text) {
         QList<DiffSpan> spans;
         for (const Edit &edit : edits) {
             if (edit.op != op)
                 continue;
             const int index = op == Edit::Op::Delete ? edit.left : edit.right;
+            // Only spaces, and spaces are being ignored.
+            if (text[index].isEmpty())
+                continue;
             const Token &token = tokens[index];
             if (!spans.isEmpty() && spans.last().start + spans.last().length == token.start)
                 spans.last().length += token.length;
@@ -247,8 +254,8 @@ void markChange(const QString &left, const QString &right, QList<DiffSpan> *left
         }
         return spans;
     };
-    *leftMarks = collect(edits, Edit::Op::Delete, leftTokens);
-    *rightMarks = collect(edits, Edit::Op::Insert, rightTokens);
+    *leftMarks = collect(edits, Edit::Op::Delete, leftTokens, leftText);
+    *rightMarks = collect(edits, Edit::Op::Insert, rightTokens, rightText);
 }
 
 } // namespace
@@ -355,12 +362,26 @@ TextFile readTextFile(const QString &path, qint64 maxBytes) {
     return result;
 }
 
-DiffDocument diffText(const QString &left, const QString &right) {
+DiffDocument diffText(const QString &left, const QString &right, bool ignoreWhitespace) {
     const QStringList leftLines = splitLines(left);
     const QStringList rightLines = splitLines(right);
 
+    // Lines are matched by what they say without their spacing, and shown as
+    // they are in each file.
+    QStringList leftKeys = leftLines, rightKeys = rightLines;
+    if (ignoreWhitespace) {
+        // All of it, so "a = 1" and "a=1" are the same line.
+        auto squeezed = [](QString &line) {
+            line.removeIf([](QChar c) { return c.isSpace(); });
+        };
+        for (QString &line : leftKeys)
+            squeezed(line);
+        for (QString &line : rightKeys)
+            squeezed(line);
+    }
+
     QList<Edit> edits;
-    diffRange(leftLines, 0, leftLines.size(), rightLines, 0, rightLines.size(), &edits, 0);
+    diffRange(leftKeys, 0, leftKeys.size(), rightKeys, 0, rightKeys.size(), &edits, 0);
 
     DiffDocument document;
     document.rows.reserve(edits.size());
@@ -369,10 +390,11 @@ DiffDocument diffText(const QString &left, const QString &right) {
             const int leftIndex = edits[i].left;
             const int rightIndex = edits[i].right;
             const QString &text = leftLines[leftIndex];
-            document.rows.append({leftIndex + 1, rightIndex + 1, text, text, DiffKind::Equal, {}, {}});
+            const QString &other = rightLines[rightIndex];
+            document.rows.append({leftIndex + 1, rightIndex + 1, text, other, DiffKind::Equal, {}, {}});
             document.leftColumns = std::max(document.leftColumns, columnsOf(text));
-            document.rightColumns = std::max(document.rightColumns, columnsOf(text));
-            document.cutOff = document.cutOff || columnsOf(text) > kMaxColumns;
+            document.rightColumns = std::max(document.rightColumns, columnsOf(other));
+            document.cutOff = document.cutOff || columnsOf(text) > kMaxColumns || columnsOf(other) > kMaxColumns;
             ++i;
             continue;
         }
@@ -390,7 +412,7 @@ DiffDocument diffText(const QString &left, const QString &right) {
             const QString &leftText = leftLines[deleted[p].left];
             const QString &rightText = rightLines[inserted[p].right];
             QList<DiffSpan> leftMarks, rightMarks;
-            markChange(leftText, rightText, &leftMarks, &rightMarks);
+            markChange(leftText, rightText, &leftMarks, &rightMarks, ignoreWhitespace);
             document.rows.append({deleted[p].left + 1, inserted[p].right + 1, leftText, rightText,
                                   DiffKind::Change, leftMarks, rightMarks});
             document.leftColumns = std::max(document.leftColumns, columnsOf(leftText));

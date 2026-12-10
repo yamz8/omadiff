@@ -1,4 +1,9 @@
+#include <QClipboard>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QProcess>
 #include <QFile>
 #include <QImage>
 #include <QJsonDocument>
@@ -19,6 +24,9 @@
 #include <QMimeData>
 
 #include "backend.h"
+#include "cli.h"
+#include "compare.h"
+#include "imageprovider.h"
 #include "diff.h"
 #include "filepicker.h"
 #include "imagediff.h"
@@ -419,6 +427,33 @@ private slots:
         QCOMPARE(pair.boxes.at(2), QRect(20, 160, 6, 6));
     }
 
+    void aPictureFilePastTheTextLimitIsStillAPicture() {
+        // Noise doesn't compress, so this PNG is well over the 8 MB a text
+        // file may be.
+        QTemporaryDir dir;
+        QImage left(2000, 1500, QImage::Format_RGB32);
+        auto *random = QRandomGenerator::global();
+        for (int y = 0; y < left.height(); ++y) {
+            auto *line = reinterpret_cast<QRgb *>(left.scanLine(y));
+            for (int x = 0; x < left.width(); ++x)
+                line[x] = random->generate() | 0xff000000;
+        }
+        QImage right = left;
+        right.setPixel(10, 10, left.pixel(10, 10) ^ 0x00ffffff);
+        QVERIFY(left.save(dir.filePath("a.png")));
+        QVERIFY(right.save(dir.filePath("b.png")));
+        QVERIFY(QFileInfo(dir.filePath("a.png")).size() > kMaxFileBytes);
+        const CompareOutcome outcome = compareFiles(0, dir.filePath("a.png"), dir.filePath("b.png"));
+        QVERIFY2(outcome.left.problem.isEmpty(), qPrintable(outcome.left.problem));
+        QVERIFY(outcome.images);
+        QCOMPARE(outcome.pixelsDiffer, 1);
+
+        // A big file that is not a picture is still just too large.
+        QVERIFY(write(dir.filePath("big.txt"), QByteArray(kMaxFileBytes + 1, 'x')));
+        const CompareOutcome text = compareFiles(0, dir.filePath("big.txt"), dir.filePath("a.png"));
+        QCOMPARE(text.left.problem, QString("tooLarge"));
+    }
+
     void anImageOverTheCapIsRefused() {
         QTemporaryDir dir;
         QImage image(3, 3, QImage::Format_ARGB32);
@@ -574,6 +609,239 @@ private slots:
         backend.setChangesOnly(true, 50000);
         QCOMPARE(backend.rows()->rowCount(), 1);
         QCOMPARE(backend.cursorRow(), 0);
+    }
+
+    void spacingCanBeIgnored() {
+        const QString left = "int a = 1;\n    return a;\nend\n";
+        const QString right = "int  a=1;\n\treturn b;\nend\n";
+        const DiffDocument strict = diffText(left, right);
+        QCOMPARE(strict.added, 2);
+        const DiffDocument loose = diffText(left, right, true);
+        // The first line differs only in spacing: equal, each side as written.
+        QCOMPARE(loose.rows.at(0).kind, DiffKind::Equal);
+        QCOMPARE(loose.rows.at(0).leftText, QString("int a = 1;"));
+        QCOMPARE(loose.rows.at(0).rightText, QString("int  a=1;"));
+        // The second changed a word, and only the word is marked.
+        QCOMPARE(loose.rows.at(1).kind, DiffKind::Change);
+        QCOMPARE(loose.rows.at(1).rightMarks.size(), 1);
+        QCOMPARE(loose.rows.at(1).rightText.mid(loose.rows.at(1).rightMarks.at(0).start,
+                                                  loose.rows.at(1).rightMarks.at(0).length), QString("b"));
+        QCOMPARE(loose.added, 1);
+        QCOMPARE(loose.removed, 1);
+
+        Backend backend;
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), left.toUtf8()));
+        QVERIFY(write(dir.filePath("b.txt"), right.toUtf8()));
+        backend.openPath(0, dir.filePath("a.txt"));
+        backend.openPath(1, dir.filePath("b.txt"));
+        QTRY_VERIFY(backend.ready());
+        QCOMPARE(backend.added(), 2);
+        backend.toggleIgnoreWhitespace();
+        QVERIFY(backend.ignoreWhitespace());
+        QTRY_COMPARE(backend.added(), 1);
+    }
+
+    void toleranceDecidesWhatCounts() {
+        QImage left(40, 40, QImage::Format_ARGB32);
+        left.fill(qRgb(100, 100, 100));
+        QImage right = left;
+        right.setPixel(5, 5, qRgb(110, 100, 100));
+        right.setPixel(20, 20, qRgb(140, 100, 100));
+        right.setPixel(30, 30, qRgb(200, 100, 100));
+        QCOMPARE(compareImages(left, right).pixelsDiffer, 2);
+        QCOMPARE(compareImages(left, right, 0).pixelsDiffer, 3);
+        QCOMPARE(compareImages(left, right, 64).pixelsDiffer, 1);
+
+        QTemporaryDir dir;
+        QVERIFY(left.save(dir.filePath("a.png")));
+        QVERIFY(right.save(dir.filePath("b.png")));
+        Backend backend;
+        backend.openPath(0, dir.filePath("a.png"));
+        backend.openPath(1, dir.filePath("b.png"));
+        QTRY_COMPARE(backend.pixelsDiffer(), 2);
+        backend.cycleTolerance();
+        QTRY_COMPARE(backend.pixelsDiffer(), 1);
+        backend.cycleTolerance();
+        QTRY_COMPARE(backend.pixelsDiffer(), 3);
+        backend.cycleTolerance();
+        QTRY_COMPARE(backend.pixelsDiffer(), 2);
+    }
+
+    void manyScatteredDifferencesAreBoxedQuickly() {
+        // Two unrelated pictures: a mark every few pixels, tens of thousands
+        // of them. Joining them pair by pair would take minutes.
+        QImage mask(1600, 1600, QImage::Format_Alpha8);
+        mask.fill(0);
+        for (int y = 0; y < 1600; y += 40)
+            for (int x = 0; x < 1600; x += 40)
+                mask.scanLine(y)[x] = 255;
+        QElapsedTimer timer;
+        timer.start();
+        const QList<QRect> boxes = differenceBoxes(mask);
+        QCOMPARE(boxes.size(), 1600);
+        const QImage photo(1600, 1600, QImage::Format_ARGB32);
+        const QImage marked = DiffImageProvider::compose(photo, mask, boxes, QColor("#0e0e10"), "mark");
+        QCOMPARE(marked.size(), photo.size());
+        QVERIFY2(timer.elapsed() < 2000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void pasteTakesTextPicturesAndFiles() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), "one\ntwo\n"));
+        Backend backend;
+        backend.openPath(0, dir.filePath("a.txt"));
+
+        QGuiApplication::clipboard()->setText("one\nTWO\n");
+        backend.paste(1);
+        QTRY_VERIFY(backend.ready());
+        QCOMPARE(backend.rightName(), QString("clipboard.txt"));
+        QCOMPARE(backend.added(), 1);
+
+        // Two copied files take both sides.
+        QVERIFY(write(dir.filePath("b.txt"), "one\n"));
+        auto *files = new QMimeData;
+        files->setUrls({QUrl::fromLocalFile(dir.filePath("b.txt")), QUrl::fromLocalFile(dir.filePath("a.txt"))});
+        QGuiApplication::clipboard()->setMimeData(files);
+        backend.paste(0);
+        QCOMPARE(backend.leftName(), QString("b.txt"));
+        QCOMPARE(backend.rightName(), QString("a.txt"));
+
+        // Two pasted pictures can be told apart.
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(image);
+        backend.paste(0);
+        image.fill(Qt::blue);
+        QGuiApplication::clipboard()->setImage(image);
+        backend.paste(1);
+        QTRY_VERIFY(backend.imageMode());
+        QCOMPARE(backend.pixelsDiffer(), 64);
+        QVERIFY(backend.leftName() != backend.rightName());
+
+        QGuiApplication::clipboard()->clear();
+        backend.paste(0);
+        QCOMPARE(backend.flash(), QString("clipboardEmpty"));
+    }
+
+    void copyTakesTheLineOrTheWholeChange() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), "a\nb\nc\nd\n"));
+        QVERIFY(write(dir.filePath("b.txt"), "a\nB\nC\nd\nE\n"));
+        Backend backend;
+        backend.openPath(0, dir.filePath("a.txt"));
+        backend.openPath(1, dir.filePath("b.txt"));
+        QTRY_VERIFY(backend.ready());
+        backend.copyRow(0);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("a"));
+        QCOMPARE(backend.flash(), QString("copied"));
+        backend.copyRow(2);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("-b\n-c\n+B\n+C"));
+        backend.copyRow(4);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("+E"));
+    }
+
+    void theMarkedPicturesAreSavedWithoutOverwriting() {
+        QTemporaryDir dir;
+        QImage left(60, 40, QImage::Format_ARGB32);
+        left.fill(Qt::black);
+        QImage right = left;
+        right.setPixel(10, 10, qRgb(255, 255, 255));
+        QVERIFY(left.save(dir.filePath("before.png")));
+        QVERIFY(right.save(dir.filePath("after.png")));
+        Backend backend;
+        backend.setSaveFolder(dir.filePath("out"));
+        backend.openPath(0, dir.filePath("before.png"));
+        backend.openPath(1, dir.filePath("after.png"));
+        QTRY_VERIFY(backend.imageMode());
+        backend.saveMarked();
+        QTRY_COMPARE(backend.flash(), QString("saved"));
+        QCOMPARE(backend.flashDetail(), dir.filePath("out/before vs after.png"));
+        const QImage saved(backend.flashDetail());
+        QCOMPARE(saved.size(), QSize(60 + 16 + 60, 40));
+        backend.saveMarked();
+        QTRY_COMPARE(backend.flashDetail(), dir.filePath("out/before vs after 2.png"));
+    }
+
+    void oneFileIsComparedWithItsLastCommit() {
+        QTemporaryDir dir;
+        auto git = [&](const QStringList &arguments) {
+            QProcess process;
+            process.setWorkingDirectory(dir.path());
+            process.start("git", QStringList{"-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                             "-c", "commit.gpgsign=false"} + arguments);
+            return process.waitForFinished(20000) && process.exitCode() == 0;
+        };
+        QVERIFY(git({"init", "-q"}));
+        QVERIFY(write(dir.filePath("notes.txt"), "one\ntwo\n"));
+        QVERIFY(git({"add", "notes.txt"}));
+        QVERIFY(git({"commit", "-q", "-m", "Add notes"}));
+        QVERIFY(write(dir.filePath("notes.txt"), "one\ntwo\nthree\n"));
+        QVERIFY(write(dir.filePath("loose.txt"), "never committed\n"));
+
+        Backend backend;
+        backend.openAgainstHead(dir.filePath("notes.txt"));
+        QTRY_VERIFY(backend.ready());
+        QCOMPARE(backend.leftName(), QString("HEAD/notes.txt"));
+        QCOMPARE(backend.rightPath(), dir.filePath("notes.txt"));
+        QCOMPARE(backend.added(), 1);
+        QCOMPARE(backend.removed(), 0);
+
+        // A file git has no copy of just opens as the first file.
+        Backend other;
+        other.openAgainstHead(dir.filePath("loose.txt"));
+        QTRY_COMPARE(other.leftPath(), dir.filePath("loose.txt"));
+        QVERIFY(other.rightPath().isEmpty());
+    }
+
+    void checkComparesWithoutAWindow() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), "one\ntwo\n"));
+        QVERIFY(write(dir.filePath("b.txt"), "one\nTWO\nthree\n"));
+        auto run = [](const QStringList &arguments, QString *printed, QString *complained = nullptr) {
+            QString outText, errText;
+            QTextStream out(&outText), err(&errText);
+            const int code = runCheck(arguments, out, err);
+            *printed = outText;
+            if (complained)
+                *complained = errText;
+            return code;
+        };
+        QString printed, complained;
+        QCOMPARE(run({dir.filePath("a.txt"), dir.filePath("a.txt")}, &printed), 0);
+        QCOMPARE(printed, QString("No differences\n"));
+        QCOMPARE(run({dir.filePath("a.txt"), dir.filePath("b.txt")}, &printed), 1);
+        QCOMPARE(printed, QString("2 added, 1 removed\n"));
+        QCOMPARE(run({"--json", dir.filePath("a.txt"), dir.filePath("b.txt")}, &printed), 1);
+        QJsonObject json = QJsonDocument::fromJson(printed.toUtf8()).object();
+        QCOMPARE(json.value("kind").toString(), QString("text"));
+        QCOMPARE(json.value("same").toBool(), false);
+        QCOMPARE(json.value("added").toInt(), 2);
+        QCOMPARE(run({dir.filePath("a.txt"), dir.filePath("gone.txt")}, &printed, &complained), 2);
+        QVERIFY(complained.contains("no such file"));
+        QCOMPARE(run({dir.filePath("a.txt")}, &printed, &complained), 2);
+
+        QImage left(3200, 2400, QImage::Format_RGB32);
+        left.fill(Qt::black);
+        QImage right = left;
+        for (int y = 2000; y < 2040; ++y)
+            for (int x = 3000; x < 3040; ++x)
+                right.setPixel(x, y, qRgb(255, 255, 255));
+        QVERIFY(left.save(dir.filePath("a.png")));
+        QVERIFY(right.save(dir.filePath("b.png")));
+        QCOMPARE(run({"--json", "--save", dir.filePath("marked.png"), dir.filePath("a.png"), dir.filePath("b.png")},
+                     &printed), 1);
+        json = QJsonDocument::fromJson(printed.toUtf8()).object();
+        QCOMPARE(json.value("kind").toString(), QString("image"));
+        QCOMPARE(json.value("pixelsDiffer").toInt(), 1600);
+        // In the picture's own pixels, though it was scaled down to compare.
+        const QJsonObject box = json.value("differences").toArray().at(0).toObject();
+        QCOMPARE(json.value("differences").toArray().size(), 1);
+        QCOMPARE(box.value("x").toInt(), 3000);
+        QCOMPARE(box.value("y").toInt(), 2000);
+        QCOMPARE(box.value("width").toInt(), 40);
+        QVERIFY(QFileInfo::exists(dir.filePath("marked.png")));
+        QCOMPARE(run({dir.filePath("a.png"), dir.filePath("a.png")}, &printed), 0);
     }
 
     void themeFallsBack() {
@@ -829,6 +1097,20 @@ private slots:
         QTRY_COMPARE(lines->property("count").toInt(), 4);
         QTRY_COMPARE(lines->property("currentIndex").toInt(), 3);
 
+        // Ctrl+C copies the change under the cursor, a click moves the
+        // cursor, and W stops counting changes in spacing.
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("+delta"));
+        QTRY_COMPARE(item(window->contentItem(), "notice")->property("text").toString(), QString("Copied"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          lines->mapToScene(QPointF(60, 5)).toPoint());
+        QTRY_COMPARE(lines->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_W);
+        QVERIFY(backend.ignoreWhitespace());
+        QTRY_VERIFY(item(window->contentItem(), "notice")->property("text").toString().contains("spacing"));
+        QTest::keyClick(window, Qt::Key_W);
+        QTRY_COMPARE(status->property("text").toString(), QString("2 added, 1 removed"));
+
         // A file dropped on the second half replaces the second file, and two
         // dropped together take both sides.
         QVERIFY(write(dir.filePath("night.txt"), "alpha\n"));
@@ -926,6 +1208,34 @@ private slots:
         QCOMPARE(window->property("zoomBox").toInt(), -1);
         QTRY_COMPARE(picture->width(), fitted);
         QVERIFY(status->property("text").toString().contains(QString("pixel")));
+
+        // A click on the difference goes to it, the wheel zooms about the
+        // pointer, a drag moves the picture, and Escape undoes all of it.
+        const QPointF onBox = picture->mapToScene(QPointF(picture->width() * 306 / 640, picture->height() * 206 / 480));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, onBox.toPoint());
+        QCOMPARE(window->property("zoomBox").toInt(), 0);
+        QTRY_VERIFY(picture->width() > fitted * 1.5);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(picture->width(), fitted);
+
+        const QPointF middle = picture->mapToScene(QPointF(picture->width() / 2, picture->height() / 2));
+        QWheelEvent wheel(middle, window->mapToGlobal(middle), QPoint(), QPoint(0, 240), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QTRY_COMPARE(picture->width(), fitted * 1.44);
+        const qreal before = picture->x();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, middle.toPoint());
+        QTest::mouseMove(window, middle.toPoint() + QPoint(-20, 0));
+        QTest::mouseMove(window, middle.toPoint() + QPoint(-40, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, middle.toPoint() + QPoint(-40, 0));
+        QTRY_COMPARE(picture->x(), before - 40);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(picture->width(), fitted);
+
+        // T asks for a bigger change before a pixel counts.
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_COMPARE(backend.tolerance(), 64);
+        QTRY_VERIFY(item(window->contentItem(), "notice")->property("text").toString().startsWith("Loose"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

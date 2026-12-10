@@ -46,6 +46,20 @@ ImageLoad loadImageFile(const QString &path, qint64 maxPixels) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return result;
+    // Only the start is needed to tell whether this is a picture at all, so a
+    // huge file that isn't one is never read whole.
+    const QByteArray head = file.peek(4096);
+    {
+        QBuffer probe;
+        probe.setData(head);
+        probe.open(QIODevice::ReadOnly);
+        if (QImageReader::imageFormat(&probe).isEmpty())
+            return result;
+    }
+    if (file.size() > kMaxImageBytes) {
+        result.tooLarge = true;
+        return result;
+    }
     const QByteArray bytes = file.readAll();
     QBuffer buffer;
     buffer.setData(bytes);
@@ -76,58 +90,62 @@ ImageLoad loadImageFile(const QString &path, qint64 maxPixels) {
 }
 
 QList<QRect> differenceBoxes(const QImage &mask) {
+    // Marks are gathered on a coarse grid and neighbouring cells joined, so
+    // marks within a cell's width of each other share a box. One pass over the
+    // picture, however many marks there are: two unrelated photographs have
+    // tens of thousands, and joining them pair by pair would never finish.
+    const int cell = 16;
     const int width = mask.width();
     const int height = mask.height();
-    std::vector<int> seen(width * height, 0);
-    std::vector<QPoint> stack;
-    std::vector<QRect> boxes;
+    if (width <= 0 || height <= 0)
+        return {};
+    const int columns = (width + cell - 1) / cell;
+    const int rows = (height + cell - 1) / cell;
+    // The marked pixels' own bounds in each cell, so a box hugs its marks and
+    // not the grid.
+    std::vector<QRect> bounds(size_t(columns) * rows);
     for (int y = 0; y < height; ++y) {
-        const uchar *row = mask.constScanLine(y);
+        const uchar *line = mask.constScanLine(y);
         for (int x = 0; x < width; ++x) {
-            if (!row[x] || seen[y * width + x])
+            if (!line[x])
                 continue;
-            int x0 = x, y0 = y, x1 = x, y1 = y;
-            stack.clear();
-            stack.emplace_back(x, y);
-            seen[y * width + x] = 1;
-            while (!stack.empty()) {
-                const QPoint p = stack.back();
-                stack.pop_back();
-                x0 = std::min(x0, p.x());
-                y0 = std::min(y0, p.y());
-                x1 = std::max(x1, p.x());
-                y1 = std::max(y1, p.y());
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int nx = p.x() + dx;
-                        const int ny = p.y() + dy;
-                        if (nx < 0 || ny < 0 || nx >= width || ny >= height)
-                            continue;
-                        if (!mask.constScanLine(ny)[nx] || seen[ny * width + nx])
-                            continue;
-                        seen[ny * width + nx] = 1;
-                        stack.emplace_back(nx, ny);
-                    }
+            QRect &box = bounds[size_t(y / cell) * columns + x / cell];
+            box = box.isNull() ? QRect(x, y, 1, 1) : box.united(QRect(x, y, 1, 1));
+        }
+    }
+
+    std::vector<char> seen(bounds.size(), 0);
+    std::vector<int> stack;
+    std::vector<QRect> boxes;
+    for (int start = 0; start < int(bounds.size()); ++start) {
+        if (bounds[start].isNull() || seen[start])
+            continue;
+        QRect box;
+        stack.assign(1, start);
+        seen[start] = 1;
+        while (!stack.empty()) {
+            const int at = stack.back();
+            stack.pop_back();
+            box = box.isNull() ? bounds[at] : box.united(bounds[at]);
+            const int cx = at % columns;
+            const int cy = at / columns;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = cx + dx;
+                    const int ny = cy + dy;
+                    if (nx < 0 || ny < 0 || nx >= columns || ny >= rows)
+                        continue;
+                    const int next = ny * columns + nx;
+                    if (bounds[next].isNull() || seen[next])
+                        continue;
+                    seen[next] = 1;
+                    stack.push_back(next);
                 }
             }
-            boxes.emplace_back(QPoint(x0, y0), QPoint(x1, y1));
         }
+        boxes.push_back(box);
     }
-    // A word is several letter-sized blobs. Join any boxes that nearly touch.
-    bool merged = true;
-    while (merged) {
-        merged = false;
-        for (size_t i = 0; i < boxes.size() && !merged; ++i) {
-            for (size_t j = i + 1; j < boxes.size(); ++j) {
-                if (!boxes[i].adjusted(-16, -16, 16, 16).intersects(boxes[j]))
-                    continue;
-                boxes[i] = boxes[i].united(boxes[j]);
-                boxes.erase(boxes.begin() + j);
-                merged = true;
-                break;
-            }
-        }
-    }
+
     // Reading order, in rough rows, so stepping through them crosses the
     // picture the way the eye does.
     const int band = std::max(1, height / 8);
@@ -139,7 +157,7 @@ QList<QRect> differenceBoxes(const QImage &mask) {
     return QList<QRect>(boxes.begin(), boxes.end());
 }
 
-ImagePair compareImages(const QImage &left, const QImage &right) {
+ImagePair compareImages(const QImage &left, const QImage &right, int tolerance) {
     ImagePair pair;
     if (left.isNull() || right.isNull())
         return pair;
@@ -166,7 +184,7 @@ ImagePair compareImages(const QImage &left, const QImage &right) {
             const int dg = qAbs(qGreen(pa[x]) - qGreen(pb[x]));
             const int db = qAbs(qBlue(pa[x]) - qBlue(pb[x]));
             const int da = qAbs(qAlpha(pa[x]) - qAlpha(pb[x]));
-            if (dr > 24 || dg > 24 || db > 24 || da > 24) {
+            if (dr > tolerance || dg > tolerance || db > tolerance || da > tolerance) {
                 mark[x] = 255;
                 ++differ;
             }

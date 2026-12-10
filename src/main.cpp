@@ -12,13 +12,15 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "cli.h"
 #include "theme.h"
 #include "translator.h"
 
 namespace {
 
 struct Launch {
-    enum class Mode { Window, Help, Version, Error } mode = Mode::Window;
+    enum class Mode { Window, Help, Version, Error, Check } mode = Mode::Window;
+    QStringList checkArguments;
     QStringList files;
     QString unknown;
 };
@@ -26,6 +28,13 @@ struct Launch {
 Launch parseLaunch(int argc, char **argv) {
     Launch launch;
     bool options = true;
+    // `omadiff check ...` compares with no window and reads its own options.
+    if (argc > 1 && qstrcmp(argv[1], "check") == 0) {
+        launch.mode = Launch::Mode::Check;
+        for (int i = 2; i < argc; ++i)
+            launch.checkArguments << QString::fromLocal8Bit(argv[i]);
+        return launch;
+    }
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromLocal8Bit(argv[i]);
         if (options && arg == QLatin1String("--")) {
@@ -63,7 +72,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("omadiff");
-    app.setApplicationVersion("0.2.0");
+    app.setApplicationVersion("0.3.0");
 
     // Matches the window to omadiff.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -78,6 +87,11 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    if (launch.mode == Launch::Mode::Check) {
+        QTextStream out(stdout);
+        QTextStream err(stderr);
+        return runCheck(launch.checkArguments, out, err);
+    }
     if (launch.mode == Launch::Mode::Help) {
         QTextStream out(stdout);
         out << "omadiff " << app.applicationVersion() << "\n" << Backend::usageText() << "\n";
@@ -98,10 +112,12 @@ int main(int argc, char *argv[]) {
     Backend backend;
     if (launch.files.size() > 2)
         backend.setIgnoredExtra(true);
-    if (!launch.files.isEmpty())
+    if (launch.files.size() == 1) {
+        backend.openAgainstHead(launch.files.at(0));
+    } else if (launch.files.size() > 1) {
         backend.openPath(0, launch.files.at(0));
-    if (launch.files.size() > 1)
         backend.openPath(1, launch.files.at(1));
+    }
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("omadiff"), backend.takeImageProvider());

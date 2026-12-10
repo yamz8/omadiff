@@ -4,6 +4,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVector>
 
@@ -47,6 +48,10 @@ class Backend : public QObject {
     Q_PROPERTY(int rightImageHeight READ rightImageHeight NOTIFY diffChanged)
     Q_PROPERTY(bool firstFrame READ firstFrame NOTIFY diffChanged)
     Q_PROPERTY(QString compareProblem READ compareProblem NOTIFY diffChanged)
+    Q_PROPERTY(bool ignoreWhitespace READ ignoreWhitespace NOTIFY optionsChanged)
+    Q_PROPERTY(int tolerance READ tolerance NOTIFY optionsChanged)
+    Q_PROPERTY(QString flash READ flash NOTIFY flashChanged)
+    Q_PROPERTY(QString flashDetail READ flashDetail NOTIFY flashChanged)
     Q_PROPERTY(DiffModel *rows READ rows CONSTANT)
 
 public:
@@ -86,6 +91,13 @@ public:
     int rightImageHeight() const { return m_rightImageHeight; }
     bool firstFrame() const { return m_firstFrame; }
     QString compareProblem() const { return m_compareProblem; }
+    bool ignoreWhitespace() const { return m_ignoreWhitespace; }
+    int tolerance() const { return m_tolerance; }
+    // Something that just happened ("copied", "saved", "saveFailed",
+    // "clipboardEmpty"), shown for a few seconds. A code, so the window
+    // translates it; flashDetail is the file it is about, when there is one.
+    QString flash() const { return m_flash; }
+    QString flashDetail() const { return m_flashDetail; }
     DiffModel *rows() { return &m_rows; }
 
     // The engine takes ownership. Called once, before the window loads.
@@ -103,6 +115,21 @@ public:
     Q_INVOKABLE int nextChange(int fromRow);
     Q_INVOKABLE int previousChange(int fromRow);
     Q_INVOKABLE void setIgnoredExtra(bool ignored);
+    // One file on the command line: compare it with its last commit when git
+    // has one, and open it as the first file when not.
+    void openAgainstHead(const QString &path);
+    Q_INVOKABLE void toggleIgnoreWhitespace();
+    // Normal, loose, exact, and round again.
+    Q_INVOKABLE void cycleTolerance();
+    // Files, a picture, or text from the clipboard, onto a side. Two copied
+    // files take both sides.
+    Q_INVOKABLE void paste(int side);
+    // The line under the cursor, or the whole run of changed lines it is in,
+    // as "-" and "+" lines.
+    Q_INVOKABLE void copyRow(int listRow);
+    // Both pictures as they are on screen, as one PNG in the Pictures folder.
+    Q_INVOKABLE void saveMarked();
+    void setSaveFolder(const QString &folder) { m_saveFolder = folder; }
     // Theme colors for the changed pixels. A no-op when nothing changed.
     Q_INVOKABLE void setDiffColors(const QColor &left, const QColor &right, const QColor &background);
     Q_INVOKABLE void setImageStyle(const QString &style);
@@ -115,6 +142,8 @@ signals:
     void diffChanged();
     void busyChanged();
     void messagesChanged();
+    void optionsChanged();
+    void flashChanged();
     void cursorRowChanged();
     // Always emitted when the view should move to a row, even when that row
     // was already current, so a reload re-centers.
@@ -136,6 +165,8 @@ private:
     void jump(int row);
     void setBusy(bool busy);
     void clearImages();
+    void showFlash(const QString &code, const QString &detail = {});
+    QString scratchFile(const QString &name);
 
     FilePicker *m_picker = nullptr;
     DiffImageProvider *m_images = nullptr;
@@ -178,4 +209,13 @@ private:
     QHash<QString, Stamp> m_stamps;
     QFileSystemWatcher m_watcher;
     QTimer m_reload;
+    bool m_ignoreWhitespace = false;
+    int m_tolerance = 24;
+    QString m_flash;
+    QString m_flashDetail;
+    QTimer m_flashTimer;
+    // Holds what was pasted and what git handed back, until the app closes.
+    QTemporaryDir m_scratch;
+    int m_scratchCount = 0;
+    QString m_saveFolder;
 };

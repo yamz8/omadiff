@@ -42,6 +42,7 @@ public:
     // A row of the list as a row of the document, and back. A document row
     // that is hidden maps to the next one shown, or the last when none follows.
     int documentRow(int listRow) const;
+    const DiffRow &rowAt(int documentRow) const { return m_rows.at(documentRow).row; }
     int listRow(int documentRow) const;
 
 signals:

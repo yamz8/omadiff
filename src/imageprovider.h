@@ -21,9 +21,17 @@ public:
     // is the picture alone. Pictures open on "mark".
     bool setStyle(const QString &style);
 
+    // One picture as the window shows it in a style, on a checker so that
+    // transparency is visible.
+    static QImage compose(const QImage &photo, const QImage &mask, const QList<QRect> &boxes,
+                          const QColor &background, const QString &style);
+    // Both pictures in a style, next to each other, as one picture to save.
+    static QImage joined(const QImage &left, const QImage &right, const QImage &mask, const QList<QRect> &boxes,
+                         const QColor &background, const QString &style);
+    // That, for the pictures and the style on screen now.
+    QImage sideBySide() const;
+
 private:
-    QImage compose(const QImage &photo, const QImage &mask, const QList<QRect> &boxes, const QColor &background,
-                   const QString &style) const;
 
     mutable QMutex m_mutex;
     QImage m_left;

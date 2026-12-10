@@ -69,4 +69,7 @@ TextFile readTextFile(const QString &path, qint64 maxBytes = kMaxFileBytes);
 // Line diff of two texts. missingNewline is recorded by the caller; it is not
 // part of the line comparison (a missing final newline is a notice, not a
 // changed line, when the line text matches).
-DiffDocument diffText(const QString &left, const QString &right);
+// With ignoreWhitespace, lines that differ only in spaces and tabs are
+// equal, each side still showing its own text, and a change in spacing alone
+// is not marked inside a changed line.
+DiffDocument diffText(const QString &left, const QString &right, bool ignoreWhitespace = false);

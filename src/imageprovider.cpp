@@ -56,7 +56,7 @@ bool DiffImageProvider::setTints(const QColor &left, const QColor &right, const 
 }
 
 QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const QList<QRect> &boxes,
-                                  const QColor &background, const QString &style) const {
+                                  const QColor &background, const QString &style) {
     if (photo.isNull())
         return {};
 
@@ -88,17 +88,20 @@ QImage DiffImageProvider::compose(const QImage &photo, const QImage &mask, const
         // A box around the change, not a fill on top of it. The pixels inside
         // stay as they were opened, so a changed label can still be read.
         if (!boxes.isEmpty()) {
+            // Which pixels are inside a box is painted once, so the dim is
+            // one pass however many boxes there are.
+            QImage inside(frame.size(), QImage::Format_Alpha8);
+            inside.fill(0);
+            {
+                QPainter insidePainter(&inside);
+                for (const QRect &box : boxes)
+                    insidePainter.fillRect(box.adjusted(-10, -10, 10, 10), Qt::white);
+            }
             for (int y = 0; y < frame.height(); ++y) {
+                const uchar *keep = inside.constScanLine(y);
                 auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
                 for (int x = 0; x < frame.width(); ++x) {
-                    bool inside = false;
-                    for (const QRect &box : boxes) {
-                        if (box.adjusted(-10, -10, 10, 10).contains(x, y)) {
-                            inside = true;
-                            break;
-                        }
-                    }
-                    if (inside)
+                    if (keep[x])
                         continue;
                     const QRgb pixel = line[x];
                     // Dimmed enough that the boxes stand out, and no further:
@@ -170,4 +173,37 @@ QImage DiffImageProvider::requestImage(const QString &id, QSize *size, const QSi
     if (size)
         *size = frame.size();
     return frame.isNull() ? QImage(1, 1, QImage::Format_ARGB32) : frame;
+}
+
+QImage DiffImageProvider::sideBySide() const {
+    QImage left, right, mask;
+    QList<QRect> boxes;
+    QColor background;
+    QString style;
+    {
+        QMutexLocker lock(&m_mutex);
+        left = m_left;
+        right = m_right;
+        mask = m_mask;
+        boxes = m_boxes;
+        background = m_background;
+        style = m_style;
+    }
+    return joined(left, right, mask, boxes, background, style);
+}
+
+QImage DiffImageProvider::joined(const QImage &left, const QImage &right, const QImage &mask,
+                                 const QList<QRect> &boxes, const QColor &background, const QString &style) {
+    if (left.isNull() || right.isNull())
+        return {};
+    const QImage first = compose(left, mask, boxes, background, style);
+    const QImage second = compose(right, mask, boxes, background, style);
+    const int gap = 16;
+    QImage both(first.width() + gap + second.width(), std::max(first.height(), second.height()),
+                QImage::Format_ARGB32_Premultiplied);
+    both.fill(background);
+    QPainter painter(&both);
+    painter.drawImage(0, (both.height() - first.height()) / 2, first);
+    painter.drawImage(first.width() + gap, (both.height() - second.height()) / 2, second);
+    return both;
 }

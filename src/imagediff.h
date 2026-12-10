@@ -9,6 +9,10 @@
 // without a long stall. A 12 megapixel photo still fits; an 8K frame does not.
 inline constexpr qint64 kMaxImagePixels = 16000000;
 
+// A picture file past this on disk is refused unread. Far above any picture
+// within the pixel limit, and it keeps a mislabeled disk image out of memory.
+inline constexpr qint64 kMaxImageBytes = 256LL * 1024 * 1024;
+
 // Longest side of the picture handed to the window. The pixel count is from
 // the full image; only the on-screen copy is scaled.
 inline constexpr int kMaxImageDisplay = 1600;
@@ -41,4 +45,8 @@ struct ImagePair {
 // touch share a box, so a changed word is one difference and not one per letter.
 QList<QRect> differenceBoxes(const QImage &mask);
 
-ImagePair compareImages(const QImage &left, const QImage &right);
+// How far a channel may move, out of 255, before the pixel counts as changed.
+// The default clears compression noise; 0 counts every changed pixel.
+inline constexpr int kDefaultTolerance = 24;
+
+ImagePair compareImages(const QImage &left, const QImage &right, int tolerance = kDefaultTolerance);

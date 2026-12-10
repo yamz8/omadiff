@@ -1,10 +1,18 @@
 #include "backend.h"
 
 #include "diff.h"
+#include "compare.h"
 #include "imagediff.h"
 #include "portalfilepicker.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QDir>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QProcess>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QEventLoopLocker>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -18,86 +26,10 @@
 
 namespace {
 
-struct CompareOutcome {
-    int generation = 0;
-    TextFile left;
-    TextFile right;
-    DiffDocument document;
-    bool compared = false;
-    bool images = false;
-    bool sameSize = false;
-    bool firstFrame = false;
-    int pixelsDiffer = -1;
-    int leftWidth = 0;
-    int leftHeight = 0;
-    int rightWidth = 0;
-    int rightHeight = 0;
-    QString compareProblem;
-    QImage leftDisplay;
-    QImage rightDisplay;
-    QImage mask;
-    QList<QRect> boxes;
-};
-
-// A picture is not UTF-8 text, so the text reader refuses it. Try it as a
-// picture then, and keep the text error when it is not one of those either.
-void considerImage(const QString &path, TextFile *file, ImageLoad *image) {
-    if (file->problem != QLatin1String(FileProblem::Binary) && file->problem != QLatin1String(FileProblem::NotUtf8))
-        return;
-    *image = loadImageFile(path);
-    if (image->tooLarge) {
-        file->problem = QStringLiteral("imageTooLarge");
-        return;
-    }
-    if (!image->image.isNull())
-        file->problem.clear();
-}
-
 QString localPath(const QString &path) {
     if (path.startsWith(QLatin1String("file:")))
         return QUrl(path).toLocalFile();
     return path;
-}
-
-CompareOutcome compareFiles(int generation, const QString &leftPath, const QString &rightPath) {
-    CompareOutcome outcome;
-    outcome.generation = generation;
-    outcome.left = readTextFile(leftPath);
-    outcome.right = readTextFile(rightPath);
-    ImageLoad leftImage;
-    ImageLoad rightImage;
-    considerImage(leftPath, &outcome.left, &leftImage);
-    considerImage(rightPath, &outcome.right, &rightImage);
-    if (!outcome.left.problem.isEmpty() || !outcome.right.problem.isEmpty())
-        return outcome;
-
-    const bool leftIsImage = !leftImage.image.isNull();
-    const bool rightIsImage = !rightImage.image.isNull();
-    if (leftIsImage != rightIsImage) {
-        outcome.compareProblem = QStringLiteral("kindMismatch");
-        return outcome;
-    }
-    if (leftIsImage) {
-        const ImagePair pair = compareImages(leftImage.image, rightImage.image);
-        outcome.images = true;
-        outcome.compared = true;
-        outcome.sameSize = pair.sameSize;
-        outcome.pixelsDiffer = pair.pixelsDiffer;
-        outcome.firstFrame = leftImage.firstFrame || rightImage.firstFrame;
-        outcome.leftWidth = leftImage.image.width();
-        outcome.leftHeight = leftImage.image.height();
-        outcome.rightWidth = rightImage.image.width();
-        outcome.rightHeight = rightImage.image.height();
-        outcome.leftDisplay = pair.leftDisplay;
-        outcome.rightDisplay = pair.rightDisplay;
-        outcome.mask = pair.mask;
-        outcome.boxes = pair.boxes;
-        return outcome;
-    }
-
-    outcome.document = diffText(outcome.left.text, outcome.right.text);
-    outcome.compared = true;
-    return outcome;
 }
 
 } // namespace
@@ -128,6 +60,9 @@ Backend::Backend(FilePicker *picker, QObject *parent)
         if (diskChanged(m_leftPath) || diskChanged(m_rightPath))
             startCompare();
     });
+    m_flashTimer.setSingleShot(true);
+    m_flashTimer.setInterval(3000);
+    connect(&m_flashTimer, &QTimer::timeout, this, [this] { showFlash({}); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &Backend::noteDiskChange);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &Backend::noteDiskChange);
 }
@@ -172,7 +107,9 @@ void Backend::clearImages() {
 
 QString Backend::usageText() {
     return tr("Show the difference between two files.") + QLatin1Char('\n')
-           + tr("Usage: %1").arg(QStringLiteral("omadiff [file] [file]"));
+           + tr("Usage: %1").arg(QStringLiteral("omadiff [file] [file]")) + QLatin1Char('\n')
+           + tr("Usage: %1").arg(QStringLiteral("omadiff check [--json] [--tolerance 0-255] [--ignore-whitespace] "
+                                                "[--save marked.png] file file"));
 }
 
 QString Backend::unknownOption(const QString &option) {
@@ -245,6 +182,170 @@ void Backend::swapSides() {
 
 void Backend::reload() {
     startCompare();
+}
+
+void Backend::showFlash(const QString &code, const QString &detail) {
+    if (m_flash == code && m_flashDetail == detail)
+        return;
+    m_flash = code;
+    m_flashDetail = detail;
+    if (code.isEmpty())
+        m_flashTimer.stop();
+    else
+        m_flashTimer.start();
+    emit flashChanged();
+}
+
+QString Backend::scratchFile(const QString &name) {
+    // A folder each, so two pasted pictures can both be called clipboard.png
+    // and still be told apart by the header.
+    const QString folder = m_scratch.filePath(QString::number(++m_scratchCount));
+    QDir().mkpath(folder);
+    return folder + QLatin1Char('/') + name;
+}
+
+void Backend::toggleIgnoreWhitespace() {
+    m_ignoreWhitespace = !m_ignoreWhitespace;
+    emit optionsChanged();
+    startCompare();
+}
+
+void Backend::cycleTolerance() {
+    m_tolerance = m_tolerance == kDefaultTolerance ? 64 : (m_tolerance == 0 ? kDefaultTolerance : 0);
+    emit optionsChanged();
+    startCompare();
+}
+
+void Backend::openAgainstHead(const QString &path) {
+    const QFileInfo info(QFileInfo(localPath(path)).absoluteFilePath());
+    auto *git = new QProcess(this);
+    git->setWorkingDirectory(info.absolutePath());
+    const QString file = info.absoluteFilePath();
+    // Either the committed copy arrives and the file is compared with it, or
+    // it doesn't (no git, no repository, never committed) and the file simply
+    // opens as the first one.
+    auto settle = [this, git, file, name = info.fileName()](bool committed) {
+        if (git->property("settled").toBool())
+            return;
+        git->setProperty("settled", true);
+        QString head;
+        if (committed) {
+            const QString folder = m_scratch.filePath(QStringLiteral("HEAD"));
+            QDir().mkpath(folder);
+            QFile copy(folder + QLatin1Char('/') + name);
+            const QByteArray bytes = git->readAllStandardOutput();
+            if (copy.open(QIODevice::WriteOnly) && copy.write(bytes) == bytes.size())
+                head = copy.fileName();
+        }
+        if (head.isEmpty()) {
+            openPath(0, file);
+        } else {
+            openPath(0, head);
+            openPath(1, file);
+        }
+        git->deleteLater();
+    };
+    connect(git, &QProcess::finished, this, [settle](int code, QProcess::ExitStatus status) {
+        settle(status == QProcess::NormalExit && code == 0);
+    });
+    connect(git, &QProcess::errorOccurred, this, [settle](QProcess::ProcessError) { settle(false); });
+    git->start(QStringLiteral("git"), {QStringLiteral("show"), QStringLiteral("HEAD:./") + info.fileName()});
+}
+
+void Backend::paste(int side) {
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    QStringList files;
+    if (data && data->hasUrls())
+        for (const QUrl &url : data->urls())
+            if (url.isLocalFile())
+                files << url.toLocalFile();
+    if (files.size() == 1) {
+        openPath(side, files.first());
+    } else if (files.size() > 1) {
+        setIgnoredExtra(files.size() > 2);
+        openPath(0, files.at(0));
+        openPath(1, files.at(1));
+    } else if (data && data->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(data->imageData());
+        const QString path = scratchFile(QStringLiteral("clipboard.png"));
+        if (image.isNull() || !image.save(path))
+            showFlash(QStringLiteral("clipboardEmpty"));
+        else
+            openPath(side, path);
+    } else if (data && data->hasText() && !data->text().isEmpty()) {
+        const QString path = scratchFile(QStringLiteral("clipboard.txt"));
+        QFile file(path);
+        const QByteArray bytes = data->text().toUtf8();
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) {
+            file.close();
+            openPath(side, path);
+        }
+    } else {
+        showFlash(QStringLiteral("clipboardEmpty"));
+    }
+}
+
+void Backend::copyRow(int listRow) {
+    const int at = m_rows.documentRow(listRow);
+    if (at < 0)
+        return;
+    QStringList lines;
+    if (m_rows.rowAt(at).kind == DiffKind::Equal) {
+        lines << m_rows.rowAt(at).leftText;
+    } else {
+        int first = at, last = at;
+        while (first > 0 && m_rows.rowAt(first - 1).kind != DiffKind::Equal)
+            --first;
+        while (last + 1 < m_rows.count() && m_rows.rowAt(last + 1).kind != DiffKind::Equal)
+            ++last;
+        for (int i = first; i <= last; ++i)
+            if (m_rows.rowAt(i).leftLine > 0)
+                lines << QLatin1Char('-') + m_rows.rowAt(i).leftText;
+        for (int i = first; i <= last; ++i)
+            if (m_rows.rowAt(i).rightLine > 0)
+                lines << QLatin1Char('+') + m_rows.rowAt(i).rightText;
+    }
+    QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+    showFlash(QStringLiteral("copied"));
+}
+
+void Backend::saveMarked() {
+    if (!m_imageMode || !m_images)
+        return;
+    const QImage both = m_images->sideBySide();
+    if (both.isNull())
+        return;
+    QString folder = m_saveFolder;
+    if (folder.isEmpty())
+        folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (folder.isEmpty())
+        folder = QDir::homePath();
+    const QString base = QFileInfo(m_leftPath).completeBaseName() + QStringLiteral(" vs ")
+                         + QFileInfo(m_rightPath).completeBaseName();
+    // Encoding a large PNG takes a moment, so it happens off the GUI thread,
+    // and the app stays up until the file is whole even if the window closes.
+    auto locker = QSharedPointer<QEventLoopLocker>::create();
+    auto *watcher = new QFutureWatcher<QString>();
+    QPointer<Backend> self(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, watcher, [self, watcher, locker, folder, base] {
+        const QString saved = watcher->result();
+        if (self)
+            self->showFlash(saved.isEmpty() ? QStringLiteral("saveFailed") : QStringLiteral("saved"),
+                            saved.isEmpty() ? folder + QLatin1Char('/') + base + QStringLiteral(".png") : saved);
+        watcher->deleteLater();
+    });
+    watcher->setFuture(QtConcurrent::run([both, folder, base]() -> QString {
+        QDir().mkpath(folder);
+        // Never over a picture that is already there.
+        QString path = folder + QLatin1Char('/') + base + QStringLiteral(".png");
+        for (int n = 2; QFileInfo::exists(path); ++n)
+            path = folder + QLatin1Char('/') + base + QLatin1Char(' ') + QString::number(n) + QStringLiteral(".png");
+        QSaveFile file(path);
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || !both.save(&file, "PNG") || !file.commit())
+            return {};
+        return path;
+    }));
 }
 
 void Backend::setIgnoredExtra(bool ignored) {
@@ -454,5 +555,6 @@ void Backend::startCompare() {
         }
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run(compareFiles, generation, left, right));
+    const CompareOptions options{m_ignoreWhitespace, m_tolerance};
+    watcher->setFuture(QtConcurrent::run(compareFiles, generation, left, right, options));
 }
