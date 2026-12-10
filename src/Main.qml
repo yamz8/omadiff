@@ -602,10 +602,11 @@ ApplicationWindow {
                         if (!box || scale <= 0)
                             return 1
                         // The difference fills about a third of its half, with
-                        // its surroundings, and a pixel never grows past eight.
+                        // its surroundings, and a pixel never grows past four,
+                        // where a small change is still a shape and not blocks.
                         const wanted = Math.min(leftFrame.width / (3 * box.width * backend.leftImageWidth),
                                                 leftFrame.height / (3 * box.height * backend.leftImageHeight))
-                        return Math.max(1, Math.min(wanted, 8) / scale)
+                        return Math.max(1, Math.min(wanted, 4) / scale)
                     }
                     Behavior on focusX { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                     Behavior on focusY { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
