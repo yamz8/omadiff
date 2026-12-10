@@ -14,6 +14,9 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
 
 #include "backend.h"
 #include "diff.h"
@@ -482,6 +485,80 @@ private slots:
         QCOMPARE(backend.nextChange(3), -1);
     }
 
+    void nextChangeStopsOncePerRunOfChanges() {
+        Backend backend;
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), "a\nb\nc\nd\ne\n"));
+        QVERIFY(write(dir.filePath("b.txt"), "a\nB\nC\nd\ne\nF\nG\n"));
+        backend.openPath(0, dir.filePath("a.txt"));
+        backend.openPath(1, dir.filePath("b.txt"));
+        QTRY_VERIFY(backend.ready());
+        QCOMPARE(backend.cursorRow(), 1);
+        QCOMPARE(backend.nextChange(1), 5);
+        QCOMPARE(backend.nextChange(5), -1);
+        // From inside a run, back is the start of that run.
+        QCOMPARE(backend.previousChange(6), 5);
+        QCOMPARE(backend.previousChange(5), 1);
+    }
+
+    void changesOnlyListsJustTheChangedRows() {
+        Backend backend;
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("a.txt"), "a\nb\nc\nd\ne\n"));
+        QVERIFY(write(dir.filePath("b.txt"), "a\nB\nC\nd\ne\nF\nG\n"));
+        backend.openPath(0, dir.filePath("a.txt"));
+        backend.openPath(1, dir.filePath("b.txt"));
+        QTRY_VERIFY(backend.ready());
+        DiffModel *rows = backend.rows();
+        QCOMPARE(rows->rowCount(), 7);
+
+        // The cursor stays on the line it was on.
+        backend.setChangesOnly(true, 5);
+        QVERIFY(rows->changesOnly());
+        QCOMPARE(rows->rowCount(), 4);
+        QCOMPARE(rows->count(), 7);
+        QCOMPARE(backend.cursorRow(), 2);
+        QCOMPARE(rows->data(rows->index(0), DiffModel::RightTextRole).toString(), QString("B"));
+        QCOMPARE(rows->data(rows->index(2), DiffModel::RightTextRole).toString(), QString("F"));
+        // Lines d and e were left out above F, and nothing between B and C.
+        QVERIFY(!rows->data(rows->index(1), DiffModel::GapBeforeRole).toBool());
+        QVERIFY(rows->data(rows->index(2), DiffModel::GapBeforeRole).toBool());
+        QCOMPARE(backend.nextChange(0), 2);
+        QCOMPARE(backend.previousChange(2), 0);
+
+        // A hidden line maps to the next one shown.
+        backend.setChangesOnly(false, 2);
+        QCOMPARE(rows->rowCount(), 7);
+        QCOMPARE(backend.cursorRow(), 5);
+        backend.setChangesOnly(true, 3);
+        QCOMPARE(backend.cursorRow(), 2);
+
+        // A reload keeps the view.
+        QVERIFY(write(dir.filePath("b.txt"), "a\nb\nc\nd\ne\n"));
+        backend.reload();
+        QTRY_COMPARE(rows->rowCount(), 0);
+        QCOMPARE(rows->count(), 5);
+        QVERIFY(backend.ready());
+    }
+
+    void aLongFileWithChangesOnlyStaysSmall() {
+        Backend backend;
+        QTemporaryDir dir;
+        QByteArray left, right;
+        for (int i = 0; i < 100000; ++i) {
+            left += "line " + QByteArray::number(i) + "\n";
+            right += (i == 50000 ? QByteArray("changed") : "line " + QByteArray::number(i)) + "\n";
+        }
+        QVERIFY(write(dir.filePath("a.txt"), left));
+        QVERIFY(write(dir.filePath("b.txt"), right));
+        backend.openPath(0, dir.filePath("a.txt"));
+        backend.openPath(1, dir.filePath("b.txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(backend.ready(), 20000);
+        backend.setChangesOnly(true, 50000);
+        QCOMPARE(backend.rows()->rowCount(), 1);
+        QCOMPARE(backend.cursorRow(), 0);
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -721,6 +798,40 @@ private slots:
         QTRY_COMPARE(lines->property("currentIndex").toInt(), 1);
         QTest::keyClick(window, Qt::Key_Down);
         QTRY_COMPARE(lines->property("currentIndex").toInt(), 2);
+
+        // B hides the lines that match, and the cursor stays on its line.
+        QTest::keyClick(window, Qt::Key_P);
+        QTRY_COMPARE(lines->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_B);
+        QTRY_COMPARE(lines->property("count").toInt(), 2);
+        QCOMPARE(window->property("textView").toString(), QString("changes"));
+        QTRY_COMPARE(lines->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(lines->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_B);
+        QTRY_COMPARE(lines->property("count").toInt(), 4);
+        QTRY_COMPARE(lines->property("currentIndex").toInt(), 3);
+
+        // A file dropped on the second half replaces the second file, and two
+        // dropped together take both sides.
+        QVERIFY(write(dir.filePath("night.txt"), "alpha\n"));
+        auto drop = [&](const QList<QUrl> &urls, const QPointF &at) {
+            QMimeData data;
+            data.setUrls(urls);
+            QDragEnterEvent enter(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &enter);
+            QDropEvent event(at, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &event);
+        };
+        drop({QUrl::fromLocalFile(dir.filePath("night.txt"))}, QPointF(window->width() - 40, window->height() / 2));
+        QTRY_COMPARE(item(window->contentItem(), "rightName")->property("text").toString(), QString("night.txt"));
+        QCOMPARE(item(window->contentItem(), "leftName")->property("text").toString(), QString("morning.txt"));
+        QTRY_COMPARE(status->property("text").toString(), QString("0 added, 2 removed"));
+        drop({QUrl::fromLocalFile(dir.filePath("evening.txt")), QUrl::fromLocalFile(dir.filePath("morning.txt"))},
+             QPointF(40, window->height() / 2));
+        QTRY_COMPARE(item(window->contentItem(), "leftName")->property("text").toString(), QString("evening.txt"));
+        QTRY_COMPARE(item(window->contentItem(), "rightName")->property("text").toString(), QString("morning.txt"));
+        QTRY_COMPARE(status->property("text").toString(), QString("1 added, 2 removed"));
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');

@@ -251,21 +251,37 @@ void Backend::setIgnoredExtra(bool ignored) {
     emit messagesChanged();
 }
 
+void Backend::setChangesOnly(bool changesOnly, int fromRow) {
+    if (m_rows.changesOnly() == changesOnly)
+        return;
+    // Stay on the line the cursor was on, or the nearest one still shown.
+    const int row = m_rows.documentRow(fromRow);
+    m_rows.setChangesOnly(changesOnly);
+    if (m_rows.rowCount() > 0)
+        jump(m_rows.listRow(std::max(0, row)));
+}
+
+// Rows are the list's, which holds only the changed ones with changes only,
+// while m_changes are rows of the whole document.
 int Backend::nextChange(int fromRow) {
+    const int from = m_rows.documentRow(fromRow);
     for (int row : m_changes) {
-        if (row > fromRow) {
-            jump(row);
-            return row;
+        if (row > from) {
+            const int target = m_rows.listRow(row);
+            jump(target);
+            return target;
         }
     }
     return -1;
 }
 
 int Backend::previousChange(int fromRow) {
+    const int from = m_rows.documentRow(fromRow);
     for (int i = m_changes.size() - 1; i >= 0; --i) {
-        if (m_changes[i] < fromRow) {
-            jump(m_changes[i]);
-            return m_changes[i];
+        if (m_changes[i] < from) {
+            const int target = m_rows.listRow(m_changes[i]);
+            jump(target);
+            return target;
         }
     }
     return -1;
@@ -400,9 +416,11 @@ void Backend::startCompare() {
                 self->m_rightDigits = outcome.document.rightDigits;
                 self->m_cutOff = outcome.document.cutOff;
                 self->m_changes.clear();
-                self->m_changes.reserve(outcome.document.rows.size());
+                // One stop per run of changed lines, at its first line, so a
+                // block of forty added lines is one press and not forty.
                 for (int i = 0; i < outcome.document.rows.size(); ++i)
-                    if (outcome.document.rows[i].kind != DiffKind::Equal)
+                    if (outcome.document.rows[i].kind != DiffKind::Equal
+                        && (i == 0 || outcome.document.rows[i - 1].kind == DiffKind::Equal))
                         self->m_changes.append(i);
                 self->m_ready = true;
             } else {
@@ -417,8 +435,8 @@ void Backend::startCompare() {
             emit self->diffChanged();
             self->setBusy(false);
             self->rewatch();
-            if (outcome.compared && !outcome.images)
-                self->jump(self->m_changes.isEmpty() ? 0 : self->m_changes.first());
+            if (outcome.compared && !outcome.images && self->m_rows.rowCount() > 0)
+                self->jump(self->m_rows.listRow(self->m_changes.isEmpty() ? 0 : self->m_changes.first()));
             // A save that landed while the read was in flight still needs a pass.
             if (self->diskChanged(self->m_leftPath) || self->diskChanged(self->m_rightPath))
                 self->m_reload.start();

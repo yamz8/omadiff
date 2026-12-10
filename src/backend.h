@@ -97,6 +97,7 @@ public:
     Q_INVOKABLE void primaryAction();
     Q_INVOKABLE void swapSides();
     Q_INVOKABLE void reload();
+    Q_INVOKABLE void setChangesOnly(bool changesOnly, int fromRow);
     Q_INVOKABLE int nextChange(int fromRow);
     Q_INVOKABLE int previousChange(int fromRow);
     Q_INVOKABLE void setIgnoredExtra(bool ignored);

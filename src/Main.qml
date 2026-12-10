@@ -33,7 +33,7 @@ ApplicationWindow {
     // readable. Space still flips the file under the patch view.
     property bool showSecond: false
     property string imageView: "highlight"
-    property string textView: "beside"
+    readonly property string textView: backend.rows.changesOnly ? "changes" : "beside"
     property int viewCursor: 0
     property real wipe: 0.5
 
@@ -56,13 +56,16 @@ ApplicationWindow {
 
     function viewChoices() {
         if (backend.imageMode) {
-            return [
+            const all = [
                 { id: "patch", name: qsTr("Patch"), detail: qsTr("One picture. The bright patch is the difference. Space switches file.") },
                 { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both pictures, with the difference marked.") },
                 { id: "highlight", name: qsTr("Highlight"), detail: qsTr("A box around the difference. The pixels inside stay readable.") },
                 { id: "changes", name: qsTr("Changes only"), detail: qsTr("Everything that matches is hidden.") },
                 { id: "wipe", name: qsTr("Wipe"), detail: qsTr("Slide the split with Left and Right.") }
             ]
+            // Pictures of two sizes have no pixels to line up, so there is
+            // nothing to mark: they are only ever shown next to each other.
+            return backend.sameImageSize ? all : all.filter(view => view.id === "beside")
         }
         return [
             { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both files, line by line.") },
@@ -78,7 +81,7 @@ ApplicationWindow {
             const style = id === "changes" ? "changes" : (id === "wipe" ? "plain" : (id === "highlight" ? "mark" : "patch"))
             backend.setImageStyle(style)
         } else {
-            win.textView = id
+            backend.setChangesOnly(id === "changes", lines.currentIndex)
         }
         help.close()
     }
@@ -166,12 +169,12 @@ ApplicationWindow {
     Shortcut {
         sequence: "Up"
         enabled: !win.typing && lines.count > 0
-        onActivated: win.textView === "changes" ? backend.previousChange(lines.currentIndex) : lines.decrementCurrentIndex()
+        onActivated: lines.decrementCurrentIndex()
     }
     Shortcut {
         sequence: "Down"
         enabled: !win.typing && lines.count > 0
-        onActivated: win.textView === "changes" ? backend.nextChange(lines.currentIndex) : lines.incrementCurrentIndex()
+        onActivated: lines.incrementCurrentIndex()
     }
 
     Connections {
@@ -220,6 +223,10 @@ ApplicationWindow {
                                 id: leftName
                                 objectName: "leftName"
                                 Layout.fillWidth: true
+                                // Written out so mirroring flips it: left alone,
+                                // a Latin file name stays on the left in Arabic,
+                                // away from its number.
+                                horizontalAlignment: Text.AlignLeft
                                 text: backend.leftName || qsTr("Choose the first file")
                                 color: backend.leftName ? theme.foreground : win.secondary
                                 elide: Text.ElideMiddle
@@ -389,14 +396,15 @@ ApplicationWindow {
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
                     if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0 && win.imageView === "patch")
                         parts.push(qsTr("The bright patch is where they differ."))
-                    if (backend.imageMode && win.imageView === "highlight")
+                    const marked = backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0
+                    if (marked && win.imageView === "highlight")
                         parts.push(qsTr("A box marks where they differ."))
-                    if (backend.imageMode && win.imageView === "changes")
+                    if (marked && win.imageView === "changes")
                         parts.push(qsTr("Only the pixels that differ are shown."))
-                    if (backend.imageMode && win.imageView === "wipe")
+                    if (backend.imageMode && backend.sameImageSize && win.imageView === "wipe")
                         parts.push(qsTr("Slide the split with Left and Right."))
                     if (!backend.imageMode && win.textView === "changes" && backend.ready)
-                        parts.push(qsTr("Hide lines that match."))
+                        parts.push(qsTr("Lines that match are hidden."))
                     return parts.join("\n")
                 }
             }
@@ -546,6 +554,14 @@ ApplicationWindow {
                     visible: backend.imageMode && (win.imageView === "beside" || win.imageView === "changes" || win.imageView === "highlight" || !backend.sameImageSize)
                     spacing: 0
 
+                    // One scale for both pictures, so a smaller one looks
+                    // smaller rather than being stretched to fill its half.
+                    function fit(width, height) {
+                        const w = Math.max(backend.leftImageWidth, backend.rightImageWidth)
+                        const h = Math.max(backend.leftImageHeight, backend.rightImageHeight)
+                        return w > 0 && h > 0 ? Math.min(width / w, height / h) : 0
+                    }
+
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -560,7 +576,9 @@ ApplicationWindow {
                             Image {
                                 id: leftImage
                                 objectName: "leftImage"
-                                anchors.fill: parent
+                                anchors.centerIn: parent
+                                width: backend.leftImageWidth * pictures.fit(parent.width, parent.height)
+                                height: backend.leftImageHeight * pictures.fit(parent.width, parent.height)
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: false
                                 cache: false
@@ -605,7 +623,9 @@ ApplicationWindow {
                             Image {
                                 id: rightImage
                                 objectName: "rightImage"
-                                anchors.fill: parent
+                                anchors.centerIn: parent
+                                width: backend.rightImageWidth * pictures.fit(parent.width, parent.height)
+                                height: backend.rightImageHeight * pictures.fit(parent.width, parent.height)
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: false
                                 cache: false
@@ -673,8 +693,20 @@ ApplicationWindow {
                             required property var rightMarks
 
                             width: ListView.view.width
-                            height: win.textView === "changes" && kind === "equal" ? 0 : Math.max(22, theme.textSize + 8)
-                            visible: height > 0
+                            required property bool gapBefore
+
+                            height: Math.max(22, theme.textSize + 8)
+
+                            Rectangle {
+                                // Lines were left out above this one.
+                                z: 2
+                                visible: row.gapBefore
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 1
+                                color: win.wash(theme.foreground, 0.28)
+                            }
 
                             Rectangle {
                                 // Drawn after the panes, or their fill covers the marker.
@@ -726,6 +758,43 @@ ApplicationWindow {
 
             }
         }
+
+        // A file dragged in lands on the half it is dropped on, and two
+        // dropped together take both sides.
+        DropArea {
+            id: dropZone
+            objectName: "dropZone"
+            anchors.fill: parent
+            keys: ["text/uri-list"]
+
+            // The first file's half is on the right in a right-to-left layout.
+            function sideAt(x) {
+                return (x < width / 2) !== win.rightToLeft ? 0 : 1
+            }
+
+            onDropped: function(drop) {
+                if (!drop.hasUrls || drop.urls.length === 0)
+                    return
+                if (drop.urls.length === 1) {
+                    backend.openPath(sideAt(drop.x), drop.urls[0].toString())
+                } else {
+                    backend.setIgnoredExtra(drop.urls.length > 2)
+                    backend.openPath(0, drop.urls[0].toString())
+                    backend.openPath(1, drop.urls[1].toString())
+                }
+                drop.accept()
+            }
+
+            Rectangle {
+                visible: dropZone.containsDrag
+                x: dropZone.drag.x < parent.width / 2 ? 0 : parent.width / 2
+                width: parent.width / 2
+                height: parent.height
+                color: win.wash(theme.accent, 0.12)
+                border.color: theme.accent
+                border.width: 2
+            }
+        }
     }
 
     component DiffPane: Item {
@@ -761,7 +830,13 @@ ApplicationWindow {
             font.family: "JetBrainsMono Nerd Font"
             text: {
                 const _ = translator.language
-                return pane.lineNumber > 0 ? Number(pane.lineNumber).toLocaleString(Qt.locale(), 'f', 0) : ""
+                if (pane.lineNumber <= 0)
+                    return ""
+                // The language's digits, but no thousands separator: a line
+                // number is a label, and the gutter is sized by its digits.
+                const locale = Qt.locale()
+                locale.numberOptions = Locale.OmitGroupSeparator
+                return Number(pane.lineNumber).toLocaleString(locale, 'f', 0)
             }
         }
 
@@ -795,12 +870,34 @@ ApplicationWindow {
             }
         }
 
+        // A tab runs to the next multiple of four columns, counted from the
+        // start of the line. Text would otherwise measure it from the start
+        // of its own segment, and to a stop eighty pixels wide.
+        function untabbed(part, column) {
+            if (part.indexOf("\t") < 0)
+                return part
+            let out = ""
+            for (let i = 0; i < part.length; ++i) {
+                if (part[i] === "\t")
+                    out += " ".repeat(4 - (column + out.length) % 4)
+                else
+                    out += part[i]
+            }
+            return out
+        }
+
         function segments() {
             const text = pane.lineText.length > 10000 ? pane.lineText.substring(0, 10000) : pane.lineText
             const marks = pane.showMarks ? pane.marks : []
             if (!marks || marks.length === 0)
-                return [{ text: text, marked: false }]
+                return [{ text: pane.untabbed(text, 0), marked: false }]
             const out = []
+            const push = function(part, marked) {
+                let column = 0
+                for (let i = 0; i < out.length; ++i)
+                    column += out[i].text.length
+                out.push({ text: pane.untabbed(part, column), marked: marked })
+            }
             let at = 0
             for (let i = 0; i < marks.length; ++i) {
                 const start = marks[i].start
@@ -808,14 +905,14 @@ ApplicationWindow {
                     break
                 const end = Math.min(text.length, start + marks[i].length)
                 if (start > at)
-                    out.push({ text: text.substring(at, start), marked: false })
+                    push(text.substring(at, start), false)
                 if (end > start)
-                    out.push({ text: text.substring(start, end), marked: true })
+                    push(text.substring(start, end), true)
                 at = end
             }
             if (at < text.length)
-                out.push({ text: text.substring(at), marked: false })
-            return out.length === 0 ? [{ text: text, marked: false }] : out
+                push(text.substring(at), false)
+            return out.length === 0 ? [{ text: pane.untabbed(text, 0), marked: false }] : out
         }
     }
 
@@ -837,6 +934,8 @@ ApplicationWindow {
                     win.viewCursor = i
         }
         Material.roundedScale: theme.radius
+        // Material dims with a fixed gray, which washes a dark theme out.
+        Overlay.modal: Rectangle { color: win.wash(theme.light ? theme.foreground : "black", 0.5) }
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
