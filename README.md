@@ -1,18 +1,20 @@
 # Omadiff
 
-![Omadiff showing a line-by-line difference](screenshot.png)
+![Two photographs side by side, with a box around the one worker missing from the second](screenshot-images.png)
 
-Show the difference between two files, side by side.
+Show the difference between two files, pictures or text, side by side.
 
-Choose a file for each side, drag files onto the window, or start it with the two paths (`omadiff morning.txt evening.txt`). Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. B hides the lines that match, so only the changes are left. The originals are never modified.
-
-A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
+Choose a file for each side, drag files onto the window, or start it with the two paths (`omadiff before.png after.png`). The originals are never modified.
 
 Pictures open on Highlight: a box around the difference, and the pixels inside stay readable. Changes only hides everything that matches. Wipe slides a split with Left and Right. B cycles the views, and `?` lists them.
 
-![Two pictures, with the pixels that differ marked](screenshot-images.png)
-
 PNG, JPEG, GIF, WebP, BMP and TIFF work. An SVG stays text, so the markup is what you compare. A file with more than one frame shows the first, and says so.
+
+![Omadiff showing a line-by-line difference](screenshot.png)
+
+Two text files are compared line by line. Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. B hides the lines that match, so only the changes are left.
+
+A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
 
 Omadiff follows the desktop's theme, text size, and language, including right to left.
 
