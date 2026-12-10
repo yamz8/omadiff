@@ -39,6 +39,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool imageMode READ imageMode NOTIFY diffChanged)
     Q_PROPERTY(bool sameImageSize READ sameImageSize NOTIFY diffChanged)
     Q_PROPERTY(int pixelsDiffer READ pixelsDiffer NOTIFY diffChanged)
+    Q_PROPERTY(QVariantList imageBoxes READ imageBoxes NOTIFY diffChanged)
     Q_PROPERTY(int imageRevision READ imageRevision NOTIFY diffChanged)
     Q_PROPERTY(int leftImageWidth READ leftImageWidth NOTIFY diffChanged)
     Q_PROPERTY(int leftImageHeight READ leftImageHeight NOTIFY diffChanged)
@@ -77,6 +78,7 @@ public:
     bool imageMode() const { return m_imageMode; }
     bool sameImageSize() const { return m_sameImageSize; }
     int pixelsDiffer() const { return m_pixelsDiffer; }
+    QVariantList imageBoxes() const { return m_imageBoxes; }
     int imageRevision() const { return m_imageRevision; }
     int leftImageWidth() const { return m_leftImageWidth; }
     int leftImageHeight() const { return m_leftImageHeight; }
@@ -165,6 +167,7 @@ private:
     bool m_sameImageSize = false;
     bool m_firstFrame = false;
     int m_pixelsDiffer = -1;
+    QVariantList m_imageBoxes;
     int m_imageRevision = 0;
     int m_leftImageWidth = 0;
     int m_leftImageHeight = 0;

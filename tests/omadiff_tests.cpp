@@ -402,6 +402,23 @@ private slots:
         QCOMPARE(sizes.pixelsDiffer, -1);
     }
 
+    void differencesAreBoxedInReadingOrder() {
+        QImage left(200, 200, QImage::Format_ARGB32);
+        left.fill(Qt::black);
+        QImage right = left;
+        // Three changes: bottom left, top right, and two marks near enough
+        // to each other at the top left to count as one.
+        for (const QRect &spot : {QRect(20, 160, 6, 6), QRect(150, 20, 6, 6), QRect(20, 20, 4, 4), QRect(30, 22, 4, 4)})
+            for (int y = spot.top(); y <= spot.bottom(); ++y)
+                for (int x = spot.left(); x <= spot.right(); ++x)
+                    right.setPixel(x, y, qRgb(255, 255, 255));
+        const ImagePair pair = compareImages(left, right);
+        QCOMPARE(pair.boxes.size(), 3);
+        QCOMPARE(pair.boxes.at(0), QRect(QPoint(20, 20), QPoint(33, 25)));
+        QCOMPARE(pair.boxes.at(1), QRect(150, 20, 6, 6));
+        QCOMPARE(pair.boxes.at(2), QRect(20, 160, 6, 6));
+    }
+
     void anImageOverTheCapIsRefused() {
         QTemporaryDir dir;
         QImage image(3, 3, QImage::Format_ARGB32);
@@ -846,14 +863,13 @@ private slots:
 
     void windowShowsAnImageDifference() {
         QTemporaryDir dir;
-        QImage left(32, 24, QImage::Format_ARGB32);
+        QImage left(640, 480, QImage::Format_ARGB32);
         left.fill(QColor("#1a1b26"));
         left.fill(QColor("#FFD60A"));
         QImage right = left;
-        right.fill(QColor("#1a1b26"));
-        for (int y = 4; y < 16; ++y)
-            for (int x = 4; x < 16; ++x)
-                right.setPixel(x, y, qRgb(255, 214, 10));
+        for (int y = 200; y < 212; ++y)
+            for (int x = 300; x < 312; ++x)
+                right.setPixel(x, y, qRgb(26, 27, 38));
         QVERIFY(left.save(dir.filePath("left.png")));
         QVERIFY(right.save(dir.filePath("right.png")));
 
@@ -886,6 +902,30 @@ private slots:
         auto *picture = item(window->contentItem(), "leftImage");
         QVERIFY(picture);
         QTRY_COMPARE(picture->property("status").toInt(), 1);
+
+        // The header names the view, and B moves to the next one.
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *viewName = item(window->contentItem(), "viewName");
+        QVERIFY(viewName);
+        QCOMPARE(viewName->property("text").toString(), QString("Highlight"));
+
+        // N zooms in on the one difference, and Escape shows it all again.
+        QCOMPARE(backend.imageBoxes().size(), 1);
+        QCOMPARE(window->property("zoomBox").toInt(), -1);
+        const qreal fitted = picture->width();
+        QTest::keyClick(window, Qt::Key_N);
+        QCOMPARE(window->property("zoomBox").toInt(), 0);
+        QCOMPARE(status->property("text").toString(), QString("Difference 1 of 1"));
+        QTRY_VERIFY(picture->width() > fitted * 1.5);
+        QTest::keyClick(window, Qt::Key_B);
+        QCOMPARE(window->property("imageView").toString(), QString("beside"));
+        QCOMPARE(viewName->property("text").toString(), QString("Side by side"));
+        QCOMPARE(window->property("zoomBox").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(window->property("zoomBox").toInt(), -1);
+        QTRY_COMPARE(picture->width(), fitted);
+        QVERIFY(status->property("text").toString().contains(QString("pixel")));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

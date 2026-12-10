@@ -8,7 +8,11 @@ Show the difference between two files, pictures or text, side by side.
 
 Choose a file for each side, drag files onto the window, or start it with the two paths (`omadiff before.png after.png`). The originals are never modified.
 
-Pictures open on Highlight: a box around the difference, and the pixels inside stay readable. Changes only hides everything that matches. Wipe slides a split with Left and Right. B cycles the views, and `?` lists them.
+Pictures open on Highlight: a box around each difference, with the rest of the picture dimmed. N zooms in on the next difference in both pictures at once, P goes back, and Escape shows the whole picture again.
+
+![Both pictures zoomed in on one difference: a red coat that is green in the copy](screenshot-zoom.png)
+
+B changes the view, and the header names the one you are in. Side by side shows the pictures as they are, Changes only hides everything that matches, and Wipe slides a split with Left and Right.
 
 PNG, JPEG, GIF, WebP, BMP and TIFF work. An SVG stays text, so the markup is what you compare. A file with more than one frame shows the first, and says so.
 
@@ -26,12 +30,12 @@ Omadiff follows the desktop's theme, text size, and language, including right to
 | --- | --- |
 | 1 | Choose the first file |
 | 2 | Choose the second file |
-| Space | Choose a file, switch picture, or the next difference |
-| B | Next diff view |
-| ? then Up, Down, Return | Choose a diff view |
-| Left / Right | Move the wipe |
+| Space | Choose a file, or the next difference |
 | N | Next difference |
 | P | Previous difference |
+| Escape | Show the whole picture |
+| B | Next view |
+| Left / Right | Move the wipe |
 | Down | Move down a line |
 | Up | Move up a line |
 | S | Swap the files |

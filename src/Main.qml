@@ -24,17 +24,17 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool typing: help.opened
     readonly property int cell: Math.max(7, cellMetrics.advanceWidth)
-    readonly property real lineAlpha: theme.light ? 0.20 : 0.32
+    readonly property real lineAlpha: theme.light ? 0.18 : 0.20
     readonly property real markAlpha: theme.light ? 0.42 : 0.58
     // Theme muted colors are often too faint on the header. Mix the foreground
     // toward transparent so secondary text stays readable on light and dark.
     readonly property color secondary: wash(theme.foreground, theme.light ? 0.68 : 0.72)
-    // Pictures open on Highlight: a box around the difference, pixels inside
-    // readable. Space still flips the file under the patch view.
-    property bool showSecond: false
+    // Pictures open on Highlight: a box around each difference, with the
+    // pixels inside left readable.
     property string imageView: "highlight"
+    // Which difference the pictures are zoomed in on, or -1 for all of both.
+    property int zoomBox: -1
     readonly property string textView: backend.rows.changesOnly ? "changes" : "beside"
-    property int viewCursor: 0
     property real wipe: 0.5
 
     function wash(color, alpha) {
@@ -46,10 +46,10 @@ ApplicationWindow {
     function doPrimary() {
         if (!backend.leftPath || !backend.rightPath)
             backend.primaryAction()
-        else if (backend.imageMode && backend.sameImageSize && win.imageView === "patch")
-            win.showSecond = !win.showSecond
         else if (backend.imageMode && win.imageView === "wipe")
             win.wipe = win.wipe < 0.5 ? 0.75 : 0.25
+        else if (backend.imageMode)
+            win.zoomBox = win.zoomBox + 1 < backend.imageBoxes.length ? win.zoomBox + 1 : -1
         else
             backend.nextChange(lines.currentIndex)
     }
@@ -57,43 +57,59 @@ ApplicationWindow {
     function viewChoices() {
         if (backend.imageMode) {
             const all = [
-                { id: "patch", name: qsTr("Patch"), detail: qsTr("One picture. The bright patch is the difference. Space switches file.") },
-                { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both pictures, with the difference marked.") },
-                { id: "highlight", name: qsTr("Highlight"), detail: qsTr("A box around the difference. The pixels inside stay readable.") },
-                { id: "changes", name: qsTr("Changes only"), detail: qsTr("Everything that matches is hidden.") },
-                { id: "wipe", name: qsTr("Wipe"), detail: qsTr("Slide the split with Left and Right.") }
+                { id: "highlight", name: qsTr("Highlight") },
+                { id: "beside", name: qsTr("Side by side") },
+                { id: "changes", name: qsTr("Changes only") },
+                { id: "wipe", name: qsTr("Wipe") }
             ]
             // Pictures of two sizes have no pixels to line up, so there is
             // nothing to mark: they are only ever shown next to each other.
             return backend.sameImageSize ? all : all.filter(view => view.id === "beside")
         }
         return [
-            { id: "beside", name: qsTr("Side by side"), detail: qsTr("Both files, line by line.") },
-            { id: "changes", name: qsTr("Changes only"), detail: qsTr("Hide lines that match.") }
+            { id: "beside", name: qsTr("Side by side") },
+            { id: "changes", name: qsTr("Changes only") }
         ]
+    }
+
+    function viewName() {
+        const views = win.viewChoices()
+        const current = backend.imageMode ? win.imageView : win.textView
+        for (let i = 0; i < views.length; ++i)
+            if (views[i].id === current)
+                return views[i].name
+        return views.length > 0 ? views[0].name : ""
     }
 
     function applyView(id) {
         if (backend.imageMode) {
-            if ((id === "wipe" || id === "patch") && !backend.sameImageSize)
-                id = "beside"
             win.imageView = id
-            const style = id === "changes" ? "changes" : (id === "wipe" ? "plain" : (id === "highlight" ? "mark" : "patch"))
-            backend.setImageStyle(style)
+            backend.setImageStyle(id === "changes" ? "changes" : (id === "highlight" ? "mark" : "plain"))
         } else {
             backend.setChangesOnly(id === "changes", lines.currentIndex)
         }
-        help.close()
     }
 
     function cycleView() {
         const views = win.viewChoices()
         const current = backend.imageMode ? win.imageView : win.textView
-        let index = 0
+        let index = -1
         for (let i = 0; i < views.length; ++i)
             if (views[i].id === current)
                 index = i
         win.applyView(views[(index + 1) % views.length].id)
+    }
+
+    // N and P walk the differences: boxes in a picture, runs of lines in text.
+    function step(by) {
+        if (!backend.imageMode) {
+            if (by > 0)
+                backend.nextChange(lines.currentIndex)
+            else
+                backend.previousChange(lines.currentIndex)
+        } else if (win.imageView !== "wipe" && backend.imageBoxes.length > 0) {
+            win.zoomBox = Math.max(0, Math.min(backend.imageBoxes.length - 1, win.zoomBox + by))
+        }
     }
 
     function reveal(row) {
@@ -151,20 +167,10 @@ ApplicationWindow {
     Shortcut { sequence: "B"; enabled: !win.typing; onActivated: win.cycleView() }
     Shortcut { sequence: "Left"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.max(0.02, win.wipe - 0.04) }
     Shortcut { sequence: "Right"; enabled: !win.typing && win.imageView === "wipe"; onActivated: win.wipe = Math.min(0.98, win.wipe + 0.04) }
-    Shortcut { sequence: "Up"; enabled: help.opened; onActivated: win.viewCursor = Math.max(0, win.viewCursor - 1) }
-    Shortcut { sequence: "Down"; enabled: help.opened; onActivated: win.viewCursor = Math.min(win.viewChoices().length - 1, win.viewCursor + 1) }
-    Shortcut {
-        sequence: "Return"
-        enabled: help.opened
-        onActivated: {
-            const views = win.viewChoices()
-            if (win.viewCursor >= 0 && win.viewCursor < views.length)
-                win.applyView(views[win.viewCursor].id)
-        }
-    }
+    Shortcut { sequence: "Escape"; enabled: !win.typing && win.zoomBox >= 0; onActivated: win.zoomBox = -1 }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.reload() }
-    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: backend.nextChange(lines.currentIndex) }
-    Shortcut { sequence: "P"; enabled: !win.typing; onActivated: backend.previousChange(lines.currentIndex) }
+    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: win.step(1) }
+    Shortcut { sequence: "P"; enabled: !win.typing; onActivated: win.step(-1) }
     Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: win.doPrimary() }
     Shortcut {
         sequence: "Up"
@@ -181,7 +187,10 @@ ApplicationWindow {
         target: backend
         function onJumped(row) { Qt.callLater(function() { win.reveal(row) }) }
         function onDiffChanged() {
-            win.showSecond = false
+            // A view change redraws the same pictures, so the zoom holds
+            // unless the difference it was on is gone.
+            if (win.zoomBox >= backend.imageBoxes.length || !backend.imageMode)
+                win.zoomBox = -1
         }
     }
 
@@ -244,10 +253,14 @@ ApplicationWindow {
                         }
                     }
 
+                    RowLayout {
+                    spacing: 14
+
                     Label {
                         id: status
                         objectName: "status"
                         horizontalAlignment: Text.AlignHCenter
+                        visible: text !== ""
                         text: {
                             const _ = translator.language
                             const busy = backend.busy
@@ -268,6 +281,10 @@ ApplicationWindow {
                                     return qsTr("Different sizes")
                                 if (pixels === 0)
                                     return qsTr("No differences")
+                                if (win.zoomBox >= 0)
+                                    return qsTr("Difference %1 of %2")
+                                        .arg(Number(win.zoomBox + 1).toLocaleString(Qt.locale(), 'f', 0))
+                                        .arg(Number(backend.imageBoxes.length).toLocaleString(Qt.locale(), 'f', 0))
                                 return qsTr("%Ln pixels differ", "", pixels)
                             }
                             if (added === 0 && removed === 0)
@@ -276,6 +293,43 @@ ApplicationWindow {
                                 .arg(Number(added).toLocaleString(Qt.locale(), 'f', 0))
                                 .arg(Number(removed).toLocaleString(Qt.locale(), 'f', 0))
                         }
+                    }
+
+                    // Which view this is, and the key that changes it, so the
+                    // other views can be found without opening the shortcuts.
+                    Item {
+                        id: viewSwitch
+                        objectName: "viewSwitch"
+                        visible: backend.ready && win.viewChoices().length > 1
+                        implicitWidth: viewRow.implicitWidth
+                        implicitHeight: viewRow.implicitHeight
+
+                        RowLayout {
+                            id: viewRow
+                            spacing: 6
+                            Label {
+                                objectName: "viewName"
+                                color: win.secondary
+                                text: {
+                                    const _ = translator.language
+                                    const images = backend.imageMode
+                                    const same = backend.sameImageSize
+                                    const view = images ? win.imageView : win.textView
+                                    return win.viewName()
+                                }
+                            }
+                            Label {
+                                text: "B"
+                                color: theme.accent
+                                font.bold: true
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -8
+                            onClicked: win.cycleView()
+                        }
+                    }
                     }
 
                     Item {
@@ -394,17 +448,6 @@ ApplicationWindow {
                         parts.push(qsTr("No newline at the end of %1").arg(backend.rightName))
                     if (cut)
                         parts.push(qsTr("Lines longer than 10000 characters are cut off on screen."))
-                    if (backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0 && win.imageView === "patch")
-                        parts.push(qsTr("The bright patch is where they differ."))
-                    const marked = backend.imageMode && backend.sameImageSize && backend.pixelsDiffer > 0
-                    if (marked && win.imageView === "highlight")
-                        parts.push(qsTr("A box marks where they differ."))
-                    if (marked && win.imageView === "changes")
-                        parts.push(qsTr("Only the pixels that differ are shown."))
-                    if (backend.imageMode && backend.sameImageSize && win.imageView === "wipe")
-                        parts.push(qsTr("Slide the split with Left and Right."))
-                    if (!backend.imageMode && win.textView === "changes" && backend.ready)
-                        parts.push(qsTr("Lines that match are hidden."))
                     return parts.join("\n")
                 }
             }
@@ -464,55 +507,31 @@ ApplicationWindow {
                     color: win.secondary
                 }
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    visible: backend.imageMode && backend.sameImageSize && win.imageView === "patch"
-                    spacing: 6
-
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 12
-                        text: win.showSecond ? qsTr("Second file") : qsTr("First file")
-                        color: theme.accent
-                        font.bold: true
-                    }
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Space shows the other file.")
-                        color: win.secondary
-                    }
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Image {
-                            id: flipImage
-                            objectName: "flipImage"
-                            anchors.fill: parent
-                            anchors.margins: 24
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: false
-                            cache: false
-                            smooth: true
-                            source: backend.imageMode
-                                   ? "image://omadiff/" + (win.showSecond ? "right/" : "left/") + backend.imageRevision
-                                   : ""
-                        }
-                    }
-                }
-
                 Item {
                     id: wipeFrame
                     objectName: "wipe"
                     anchors.fill: parent
-                    anchors.margins: 24
+                    anchors.margins: 12
+                    anchors.bottomMargin: wipeHint.height + 16
                     visible: backend.imageMode && backend.sameImageSize && win.imageView === "wipe"
+
+                    readonly property real fit: backend.leftImageWidth > 0 && backend.leftImageHeight > 0
+                        ? Math.min(width / backend.leftImageWidth, height / backend.leftImageHeight) : 0
+
+                    Label {
+                        id: wipeHint
+                        anchors.top: parent.bottom
+                        anchors.topMargin: 4
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        color: win.secondary
+                        text: qsTr("Slide the split with Left and Right.")
+                    }
 
                     Image {
                         id: wipeBase
                         anchors.centerIn: parent
-                        width: Math.min(parent.width, implicitWidth > 0 ? implicitWidth : parent.width)
-                        height: implicitWidth > 0 ? width * implicitHeight / implicitWidth : parent.height
+                        width: backend.leftImageWidth * wipeFrame.fit
+                        height: backend.leftImageHeight * wipeFrame.fit
                         fillMode: Image.PreserveAspectFit
                         asynchronous: false
                         cache: false
@@ -562,6 +581,28 @@ ApplicationWindow {
                         return w > 0 && h > 0 ? Math.min(width / w, height / h) : 0
                     }
 
+                    // Zoomed in on one difference, both pictures show the same
+                    // part at the same size. These are fractions of the picture
+                    // and a multiple of the fitted size, so they glide between
+                    // differences and stay put when the window is resized.
+                    readonly property var box: win.zoomBox >= 0 && win.zoomBox < backend.imageBoxes.length
+                                               ? backend.imageBoxes[win.zoomBox] : null
+                    property real focusX: box ? box.x + box.width / 2 : 0.5
+                    property real focusY: box ? box.y + box.height / 2 : 0.5
+                    property real magnify: {
+                        const scale = fit(leftFrame.width, leftFrame.height)
+                        if (!box || scale <= 0)
+                            return 1
+                        // The difference fills about a third of its half, with
+                        // its surroundings, and a pixel never grows past eight.
+                        const wanted = Math.min(leftFrame.width / (3 * box.width * backend.leftImageWidth),
+                                                leftFrame.height / (3 * box.height * backend.leftImageHeight))
+                        return Math.max(1, Math.min(wanted, 8) / scale)
+                    }
+                    Behavior on focusX { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on focusY { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on magnify { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -570,19 +611,24 @@ ApplicationWindow {
                         Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            id: leftFrame
                             Layout.leftMargin: 12
                             Layout.rightMargin: 12
+                            Layout.topMargin: 12
+                            clip: true
 
                             Image {
                                 id: leftImage
                                 objectName: "leftImage"
-                                anchors.centerIn: parent
-                                width: backend.leftImageWidth * pictures.fit(parent.width, parent.height)
-                                height: backend.leftImageHeight * pictures.fit(parent.width, parent.height)
-                                fillMode: Image.PreserveAspectFit
+                                width: backend.leftImageWidth * pictures.fit(parent.width, parent.height) * pictures.magnify
+                                height: backend.leftImageHeight * pictures.fit(parent.width, parent.height) * pictures.magnify
+                                x: parent.width / 2 - pictures.focusX * width
+                                y: parent.height / 2 - pictures.focusY * height
+                                fillMode: Image.Stretch
                                 asynchronous: false
                                 cache: false
-                                smooth: true
+                                // Up close, the pixels themselves are the point.
+                                smooth: pictures.fit(parent.width, parent.height) * pictures.magnify < 2
                                 source: backend.imageMode ? "image://omadiff/left/" + backend.imageRevision : ""
                             }
                         }
@@ -617,19 +663,24 @@ ApplicationWindow {
                         Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            id: rightFrame
                             Layout.leftMargin: 12
                             Layout.rightMargin: 12
+                            Layout.topMargin: 12
+                            clip: true
 
                             Image {
                                 id: rightImage
                                 objectName: "rightImage"
-                                anchors.centerIn: parent
-                                width: backend.rightImageWidth * pictures.fit(parent.width, parent.height)
-                                height: backend.rightImageHeight * pictures.fit(parent.width, parent.height)
-                                fillMode: Image.PreserveAspectFit
+                                width: backend.rightImageWidth * pictures.fit(parent.width, parent.height) * pictures.magnify
+                                height: backend.rightImageHeight * pictures.fit(parent.width, parent.height) * pictures.magnify
+                                x: parent.width / 2 - pictures.focusX * width
+                                y: parent.height / 2 - pictures.focusY * height
+                                fillMode: Image.Stretch
                                 asynchronous: false
                                 cache: false
-                                smooth: true
+                                // Up close, the pixels themselves are the point.
+                                smooth: pictures.fit(parent.width, parent.height) * pictures.magnify < 2
                                 source: backend.imageMode ? "image://omadiff/right/" + backend.imageRevision : ""
                             }
                         }
@@ -730,7 +781,7 @@ ApplicationWindow {
                                     lineText: row.leftText
                                     marks: row.leftMarks
                                     fill: row.kind === "delete" || row.kind === "change"
-                                          ? win.wash(row.kind === "change" ? theme.colors.yellow : theme.colors.red, win.lineAlpha)
+                                          ? win.wash(theme.colors.red, win.lineAlpha)
                                           : (row.kind === "insert" ? win.wash(theme.foreground, theme.light ? 0.04 : 0.05) : "transparent")
                                     mark: win.wash(theme.colors.red, win.markAlpha)
                                     showMarks: row.kind === "change"
@@ -746,7 +797,7 @@ ApplicationWindow {
                                     lineText: row.rightText
                                     marks: row.rightMarks
                                     fill: row.kind === "insert" || row.kind === "change"
-                                          ? win.wash(row.kind === "change" ? theme.colors.yellow : theme.colors.green, win.lineAlpha)
+                                          ? win.wash(theme.colors.green, win.lineAlpha)
                                           : (row.kind === "delete" ? win.wash(theme.foreground, theme.light ? 0.04 : 0.05) : "transparent")
                                     mark: win.wash(theme.colors.green, win.markAlpha)
                                     showMarks: row.kind === "change"
@@ -924,15 +975,7 @@ ApplicationWindow {
         focus: true
         padding: 24
         width: 488
-        height: Math.min(560, win.height - 80)
-        onOpened: {
-            const views = win.viewChoices()
-            const current = backend.imageMode ? win.imageView : win.textView
-            win.viewCursor = 0
-            for (let i = 0; i < views.length; ++i)
-                if (views[i].id === current)
-                    win.viewCursor = i
-        }
+        height: Math.min(helpColumn.implicitHeight + 48, win.height - 80)
         Material.roundedScale: theme.radius
         // Material dims with a fixed gray, which washes a dark theme out.
         Overlay.modal: Rectangle { color: win.wash(theme.light ? theme.foreground : "black", 0.5) }
@@ -959,74 +1002,9 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
 
             Label {
-                text: qsTr("Diff view")
-                font.bold: true
-                font.pixelSize: theme.textSize + 2
-            }
-            Label {
-                text: qsTr("Up and Down choose, Return applies.")
-                color: win.secondary
-                Layout.bottomMargin: 4
-            }
-
-            Repeater {
-                model: {
-                    const _ = translator.language
-                    const images = backend.imageMode
-                    return win.viewChoices()
-                }
-                delegate: Rectangle {
-                    id: viewRow
-                    required property int index
-                    required property var modelData
-                    Layout.fillWidth: true
-                    implicitHeight: viewText.implicitHeight + 16
-                    radius: Math.min(4, theme.radius)
-                    color: index === win.viewCursor ? (theme.colors.selection || theme.colors.muted) : "transparent"
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 10
-
-                        Label {
-                            text: (backend.imageMode ? win.imageView : win.textView) === viewRow.modelData.id ? "●" : "○"
-                            color: theme.accent
-                        }
-                        ColumnLayout {
-                            id: viewText
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Label {
-                                Layout.fillWidth: true
-                                text: viewRow.modelData.name
-                                font.bold: true
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: viewRow.modelData.detail
-                                wrapMode: Text.Wrap
-                                color: win.secondary
-                            }
-                        }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            win.viewCursor = viewRow.index
-                            win.applyView(viewRow.modelData.id)
-                        }
-                    }
-                }
-            }
-
-            Label {
                 text: qsTr("Shortcuts")
                 font.bold: true
                 font.pixelSize: theme.textSize + 2
-                Layout.topMargin: 12
                 Layout.bottomMargin: 4
             }
 
@@ -1034,12 +1012,12 @@ ApplicationWindow {
                 model: [
                     { keys: "1", action: qsTr("Choose the first file") },
                     { keys: "2", action: qsTr("Choose the second file") },
-                    { keys: "Space", action: qsTr("Choose a file, switch picture, or the next difference") },
-                    { keys: "B", action: qsTr("Next diff view") },
-                    { keys: "Left / Right", action: qsTr("Move the wipe") },
-                    { keys: "Return", action: qsTr("Apply the diff view") },
+                    { keys: "Space", action: qsTr("Choose a file, or the next difference") },
                     { keys: "N", action: qsTr("Next difference") },
                     { keys: "P", action: qsTr("Previous difference") },
+                    { keys: "Escape", action: qsTr("Show the whole picture") },
+                    { keys: "B", action: qsTr("Next view") },
+                    { keys: "Left / Right", action: qsTr("Move the wipe") },
                     { keys: "Down", action: qsTr("Move down a line") },
                     { keys: "Up", action: qsTr("Move up a line") },
                     { keys: "S", action: qsTr("Swap the files") },

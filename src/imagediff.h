@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QImage>
+#include <QList>
+#include <QRect>
 #include <QString>
 
 // Past this, a decoded picture is too big to compare on the GUI machine
@@ -31,6 +33,12 @@ struct ImagePair {
     // Display-sized, one byte per pixel, 255 where the matching source block
     // has any changed pixel. Empty when the sizes differ.
     QImage mask;
+    // One box per difference, in the mask's pixels, in reading order.
+    QList<QRect> boxes;
 };
+
+// Boxes around the clusters of marked pixels in a mask. Marks that nearly
+// touch share a box, so a changed word is one difference and not one per letter.
+QList<QRect> differenceBoxes(const QImage &mask);
 
 ImagePair compareImages(const QImage &left, const QImage &right);

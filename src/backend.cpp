@@ -36,6 +36,7 @@ struct CompareOutcome {
     QImage leftDisplay;
     QImage rightDisplay;
     QImage mask;
+    QList<QRect> boxes;
 };
 
 // A picture is not UTF-8 text, so the text reader refuses it. Try it as a
@@ -90,6 +91,7 @@ CompareOutcome compareFiles(int generation, const QString &leftPath, const QStri
         outcome.leftDisplay = pair.leftDisplay;
         outcome.rightDisplay = pair.rightDisplay;
         outcome.mask = pair.mask;
+        outcome.boxes = pair.boxes;
         return outcome;
     }
 
@@ -163,6 +165,7 @@ void Backend::clearImages() {
     m_leftImageHeight = 0;
     m_rightImageWidth = 0;
     m_rightImageHeight = 0;
+    m_imageBoxes.clear();
     if (m_images)
         m_images->clear();
 }
@@ -394,7 +397,15 @@ void Backend::startCompare() {
                 self->m_added = 0;
                 self->m_removed = 0;
                 self->m_cutOff = false;
-                self->m_images->setImages(outcome.leftDisplay, outcome.rightDisplay, outcome.mask);
+                self->m_images->setImages(outcome.leftDisplay, outcome.rightDisplay, outcome.mask, outcome.boxes);
+                // As fractions of the picture, so the window can place them
+                // whatever size it draws the picture at.
+                self->m_imageBoxes.clear();
+                for (const QRect &box : outcome.boxes)
+                    self->m_imageBoxes.append(QRectF(qreal(box.x()) / outcome.mask.width(),
+                                                     qreal(box.y()) / outcome.mask.height(),
+                                                     qreal(box.width()) / outcome.mask.width(),
+                                                     qreal(box.height()) / outcome.mask.height()));
                 self->m_imageMode = true;
                 self->m_sameImageSize = outcome.sameSize;
                 self->m_pixelsDiffer = outcome.pixelsDiffer;
