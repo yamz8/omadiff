@@ -472,6 +472,14 @@ ApplicationWindow {
                         color: win.secondary
                         text: qsTr("Press 1 for the first file, 2 for the second")
                     }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.topMargin: -8
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: win.secondary
+                        text: qsTr("Or drop files onto the window")
+                    }
                     Button {
                         id: choose
                         objectName: "choose"
