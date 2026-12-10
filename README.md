@@ -4,7 +4,7 @@
 
 Show the difference between two files, side by side.
 
-Choose a file for each side, or start it with the two paths (`omadiff morning.txt evening.txt`). Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. The originals are never modified.
+Choose a file for each side, drag files onto the window, or start it with the two paths (`omadiff morning.txt evening.txt`). Lines that match sit next to each other. A changed word is marked, a removed line is only on the left, and an added line is only on the right. Saving either file in another program updates the difference. B hides the lines that match, so only the changes are left. The originals are never modified.
 
 A file over 8 MB, a directory, or a file that isn't text is reported in the window rather than shown as garbage.
 
@@ -36,3 +36,16 @@ Omadiff follows the desktop's theme, text size, and language, including right to
 | Q | Quit |
 
 `omadiff --help` prints usage.
+
+## Install
+
+Omadiff is made for [Omarchy](https://omarchy.org), which already has what it needs: CMake, a C++ compiler, and Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-imageformats` for WebP and TIFF).
+
+```sh
+git clone https://github.com/yamz8/omadiff
+cd omadiff
+bin/build
+cmake --install build --prefix ~/.local
+```
+
+It is then in the app launcher (`Super + Space`). `bin/test` runs the tests.
